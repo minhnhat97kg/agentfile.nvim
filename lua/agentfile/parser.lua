@@ -33,6 +33,13 @@ local function heredoc_content_key(name)
   return nil
 end
 
+--- Opening fence of an agentfile-context envelope (pasted external data).
+---@param line string
+---@return string|nil # the bare backtick fence that closes the envelope
+local function context_fence_of(line)
+  return line:match("^(```+)[%w_+%-]* agentfile%-context$")
+end
+
 --- Parse Frontmatter YAML subset
 ---@param lines string[]
 ---@return table, number # config, end_line_index (or 0 if no frontmatter)
@@ -56,10 +63,23 @@ function M.parse_frontmatter(lines)
       -- strip inline comment if any
       local cleaned = line:gsub("%s+#.*$", "")
       local key, val = cleaned:match("^([%w_]+)%s*:%s*(.*)$")
-      if key and val then
+      local indent = #(lines[i]:match("^(%s*)") or "")
+      if not key and cleaned:match("^%-%s") then
+        -- Block list item ("- value") under an empty "key:" line. The owning
+        -- key is the nearest list scope at the same or a shallower indent.
+        while #scopes > 1 and (indent < scopes[#scopes].indent
+          or (indent == scopes[#scopes].indent and not scopes[#scopes].list)) do
+          table.remove(scopes)
+        end
+        local top = scopes[#scopes]
+        local item = trim(cleaned:sub(2))
+        item = item:gsub('^["\'](.*)["\']$', "%1")
+        if top.list and item ~= "" then
+          table.insert(top.value, item)
+        end
+      elseif key and val then
         key = trim(key)
         val = trim(val)
-        local indent = #(lines[i]:match("^(%s*)") or "")
         while #scopes > 1 and indent <= scopes[#scopes].indent do
           table.remove(scopes)
         end
@@ -68,7 +88,7 @@ function M.parse_frontmatter(lines)
         -- Handle inline array: [a, b, c]
         if val == "" then
           target[key] = {}
-          table.insert(scopes, { indent = indent, value = target[key] })
+          table.insert(scopes, { indent = indent, value = target[key], list = true })
         elseif val:match("^%[.*%]$") then
           local inner = val:sub(2, -2)
           local arr = {}
@@ -104,9 +124,22 @@ function M.parse_frontmatter(lines)
   return config, end_idx
 end
 
+--- Blocks that take part in the conversation. [context] blocks are task notes:
+--- planners and send decisions ignore them.
+---@param blocks table[]
+---@return table[]
+function M.without_context(blocks)
+  local out = {}
+  for _, block in ipairs(blocks) do
+    if block.role ~= "context" then
+      out[#out + 1] = block
+    end
+  end
+  return out
+end
+
 --- Parse blocks using the configured markers (default: [system], [me], [think],
---- [agent], [result ...], [reset], [error]). Legacy markers (>>me, #me) are
---- still accepted.
+--- [agent], [result ...], [reset], [error]).
 ---@param lines string[]
 ---@param start_from? number
 ---@return table[]
@@ -116,6 +149,7 @@ function M.parse_blocks(lines, start_from)
 
   local current_block = nil
   local heredoc = nil
+  local context_fence = nil -- closing fence of an open agentfile-context envelope
 
   local function flush_current()
     if current_block then
@@ -134,7 +168,21 @@ function M.parse_blocks(lines, start_from)
     -- Only our explicit result envelope makes markers literal. Its fence is
     -- chosen by the writer to avoid collisions with all nested tool output.
     local opening = line:match("^(`+)agentfile%-result$")
-    if current_block and current_block.result_fence and not current_block.result_closed then
+    if context_fence then
+      -- Pasted data inside a user block: everything stays literal until the fence.
+      table.insert(current_block.raw_lines, line)
+      current_block.end_line = i
+      if line == context_fence then
+        context_fence = nil
+      end
+    elseif current_block and current_block.role == "user" and context_fence_of(line) then
+      -- Start of a literal envelope written by add_context/send_selection. It
+      -- also ends any heredoc left open by the user text, as in extract_tool_calls.
+      context_fence = context_fence_of(line)
+      heredoc = nil
+      table.insert(current_block.raw_lines, line)
+      current_block.end_line = i
+    elseif current_block and current_block.result_fence and not current_block.result_closed then
       if line == current_block.result_fence then
         current_block.result_closed = true
       else
@@ -178,7 +226,7 @@ function M.parse_blocks(lines, start_from)
           table.insert(current_block.raw_lines, line)
         end
         current_block.end_line = i
-        if current_block.role ~= "result" then
+        if current_block.role ~= "result" and current_block.role ~= "context" then
           heredoc = heredoc_delim(line)
         end
       end
@@ -312,11 +360,14 @@ function M.extract_tool_calls(text, opts)
   if not text or text == "" then return calls end
   opts = opts or {}
   local allow_fenced = opts.allow_fenced == true
+  local with_lines = opts.with_lines == true
 
   local lines = vim.split(text, "\n")
   local in_fenced_code = false
+  local fence_ticks = 0
   local fence_info = ""
   local fence_lines = {}
+  local context_fence = nil -- inside a pasted-data envelope: never a tool call
 
   local function flush_fence()
     if allow_fenced then
@@ -330,11 +381,21 @@ function M.extract_tool_calls(text, opts)
   while i <= #lines do
     local line = lines[i]
     local trimmed = trim(line)
-    if not in_fenced_code and trimmed:match("^```") then
+    local ticks = trimmed:match("^(`+)")
+    if context_fence then
+      if line == context_fence then
+        context_fence = nil
+      end
+    elseif context_fence_of(line) then
+      -- Recognized everywhere, including inside an ordinary fence, so a stray
+      -- fence in user text cannot hide the envelope from the scanner.
+      context_fence = context_fence_of(line)
+    elseif not in_fenced_code and ticks and #ticks >= 3 then
       in_fenced_code = true
-      fence_info = trim(trimmed:sub(4))
+      fence_ticks = #ticks
+      fence_info = trim(trimmed:sub(#ticks + 1))
       fence_lines = {}
-    elseif in_fenced_code and trimmed:match("^```%s*$") then
+    elseif in_fenced_code and trimmed:match("^`+$") and #trimmed >= fence_ticks then
       flush_fence()
       in_fenced_code = false
     elseif in_fenced_code then
@@ -344,22 +405,36 @@ function M.extract_tool_calls(text, opts)
       -- has to be escaped into a JSON string.
       local hcall = parse_heredoc_tool(line)
       if hcall then
+        local header_line = i
         local key = heredoc_content_key(hcall.name)
         local body = {}
+        local aborted = false
         i = i + 1
         while i <= #lines and trim(lines[i]) ~= hcall.delim do
+          -- User text: an envelope opener ends the heredoc unfinished (no call).
+          -- The loop below then reads the envelope as data.
+          if not allow_fenced and context_fence_of(lines[i]) then
+            aborted = true
+            break
+          end
           table.insert(body, lines[i])
           i = i + 1
         end
-        hcall.args[key] = table.concat(body, "\n")
-        table.insert(calls, {
-          name = hcall.name,
-          args = hcall.args,
-          raw = "@" .. hcall.name .. " (heredoc)",
-        })
+        if aborted then
+          i = i - 1
+        else
+          hcall.args[key] = table.concat(body, "\n")
+          table.insert(calls, {
+            name = hcall.name,
+            args = hcall.args,
+            raw = "@" .. hcall.name .. " (heredoc)",
+            line = with_lines and header_line or nil,
+          })
+        end
       else
         local call = parse_tool_line(line)
         if call then
+          if with_lines then call.line = i end
           table.insert(calls, call)
         end
       end
@@ -373,6 +448,23 @@ function M.extract_tool_calls(text, opts)
   end
 
   return calls
+end
+
+--- Lines of leading whitespace that trim() removes from a block's text, counted
+--- in newlines. Call line numbers are relative to the trimmed content.
+---@param block table
+---@return number
+local function content_line_offset(block)
+  if not block.raw_lines then
+    return 0
+  end
+  local raw = table.concat(block.raw_lines, "\n")
+  local p = raw:find("%S")
+  if not p then
+    return 0
+  end
+  local _, n = raw:sub(1, p - 1):gsub("\n", "")
+  return n
 end
 
 --- Pair tool calls from conversation blocks with their [result] blocks
@@ -400,9 +492,13 @@ function M.pair_tools_and_results(blocks)
     if block.role == "user" or block.role == "agent" then
       local calls = M.extract_tool_calls(block.content, {
         allow_fenced = block.role == "agent",
+        with_lines = true,
       })
+      local offset = content_line_offset(block)
       for _, call in ipairs(calls) do
         current_id = current_id + 1
+        -- Raw file line of the call: raw_lines[k] is file line start_line + k.
+        local line = (call.line and block.start_line) and (block.start_line + offset + call.line) or nil
         local paired_result = results_by_id[current_id]
         if not paired_result and #unmatched_results > 0 then
           paired_result = table.remove(unmatched_results, 1)
@@ -413,7 +509,8 @@ function M.pair_tools_and_results(blocks)
           id = current_id,
           tool = call,
           block_index = b_idx,
-          result = paired_result
+          result = paired_result,
+          line = line,
         })
       end
     end

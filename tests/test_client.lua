@@ -135,13 +135,12 @@ t.run("build_payload with sampling and thinking parameters", function()
   t.assert_eq(p3.include_reasoning, false, "sets openrouter include_reasoning = false")
 end)
 
-t.run("Stream parses finish_reason, usage and native tool calls", function()
+t.run("Stream parses finish_reason and usage", function()
   local ps = client.new_stream_parser()
   local usage, finish
   local chunks = {
-    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":"}}]}}]}\n\n',
-    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"a.go\\"}"}}]}}]}\n\n',
-    'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n\n',
+    'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n\n',
     "data: [DONE]\n\n",
   }
   for _, chunk in ipairs(chunks) do
@@ -150,23 +149,17 @@ t.run("Stream parses finish_reason, usage and native tool calls", function()
     })
   end
 
-  t.assert_eq(ps.finish_reason, "tool_calls", "finish reason captured")
+  t.assert_eq(ps.finish_reason, "stop", "finish reason captured")
   t.assert_eq(usage.prompt_tokens, 12, "usage captured")
-  t.assert_eq(ps.tool_calls[1].id, "call_1", "tool call id captured")
-  t.assert_eq(ps.tool_calls[1]["function"].name, "read_file", "tool name accumulated")
-  t.assert_eq(ps.tool_calls[1]["function"].arguments, '{"path":"a.go"}', "arguments accumulated across chunks")
 end)
 
-t.run("Payload usage request is opt-in", function()
+t.run("Payload usage request is opt-in and has no native tools", function()
   local msgs = { { role = "user", content = "hi" } }
-  local payload = client.build_payload({
-    tools = { { type = "function", ["function"] = { name = "read_file" } } },
-    tool_choice = "auto",
-  }, msgs)
+  local payload = client.build_payload({}, msgs)
 
   t.assert_eq(payload.stream_options, nil, "usage request is off by default")
-  t.assert_eq(#payload.tools, 1, "tools forwarded")
-  t.assert_eq(payload.tool_choice, "auto", "tool choice forwarded")
+  t.assert_eq(payload.tools, nil, "no native tools in the payload")
+  t.assert_eq(payload.tool_choice, nil, "no tool_choice in the payload")
 
   local with = client.build_payload({ include_usage = true }, msgs)
   t.assert_eq(with.stream_options, { include_usage = true }, "usage requested when opted in")

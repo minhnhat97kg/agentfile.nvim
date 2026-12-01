@@ -64,102 +64,79 @@ local function message_text(bufnr)
   return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
 end
 
-t.run("Answer [ask] with y approves the tool", function()
+--- Buffer with a pending tool call waiting for approval (no [ask] block).
+local function pending_chat(pending_id, call, config)
   local bufnr = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_current_buf(bufnr)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-    "[system]",
-    "test",
-    "",
     "[me]",
-    "read the test file",
+    "change a file",
     "",
     "[agent]",
-    '@read_file({"path": "tests/minimal_init.lua"})',
+    '@' .. call.name .. "(" .. vim.json.encode(call.args) .. ")",
     "",
-    "[ask] Allow @read_file on `tests/minimal_init.lua`? (y/N): y",
-    '@read_file({"path": "tests/minimal_init.lua"})',
-    "",
+    "[result id=" .. pending_id .. " status=pending]",
+    "Waiting for approval in Neovim.",
   })
-
-  state.get(bufnr).pending_tool = {
-    id = 1,
-    call = { name = "read_file", args = { path = "tests/minimal_init.lua" } },
-    config = {},
-  }
+  state.get(bufnr).pending_tool = { id = pending_id, call = call, config = config or {} }
   state.transition(bufnr, "awaiting_approval")
+  return bufnr
+end
 
-  local original_send = agentfile.send
-  agentfile.send = function() end
-  local ok, err = pcall(agentfile.on_save, bufnr)
-  vim.wait(50, function() return false end)
-  agentfile.send = original_send
+t.run("Approving a pending tool runs it and replaces the pending result", function()
+  local bufnr = pending_chat(1, { name = "read_file", args = { path = "tests/minimal_init.lua" } })
+  agentfile.approve_tool(bufnr)
 
-  t.assert_true(ok, "on_save succeeded: " .. tostring(err))
   local text = message_text(bufnr)
-  t.assert_true(text:find("%[result id=1 status=ok%]") ~= nil, "ask becomes result ok")
-  t.assert_true(text:find("%[ask%]") == nil, "ask block removed")
+  t.assert_true(text:find("%[result id=1 status=ok%]") ~= nil, "pending result becomes ok")
+  t.assert_true(text:find("status=pending", 1, true) == nil, "pending marker removed")
+  t.assert_true(text:find("Waiting for approval", 1, true) == nil, "placeholder text removed")
+  t.assert_eq(state.get(bufnr).pending_tool, nil, "pending tool cleared")
 end)
 
-t.run("Answer [ask] with n rejects the tool", function()
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_current_buf(bufnr)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-    "[me]",
-    "write a file",
-    "",
-    "[agent]",
-    '@write_file({"path": "a.txt", "content": "x"})',
-    "",
-    "[ask] Allow @write_file on `a.txt`? (y/N): n",
-    '@write_file({"path": "a.txt", "content": "x"})',
-    "",
-  })
-
-  state.get(bufnr).pending_tool = {
-    id = 2,
-    call = { name = "write_file", args = { path = "a.txt", content = "x" } },
-    config = {},
-  }
-  state.transition(bufnr, "awaiting_approval")
-
-  agentfile.on_save(bufnr)
+t.run("Rejecting a pending tool writes a rejected result and runs nothing", function()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local target = dir .. "/a.txt"
+  local bufnr = pending_chat(2, { name = "write_file", args = { path = target, content = "x" } })
+  agentfile.reject_tool(bufnr)
 
   local text = message_text(bufnr)
-  t.assert_true(text:find("%[result id=2 status=rejected%]") ~= nil, "ask becomes result rejected")
-  t.assert_true(text:find("%[ask%]") == nil, "ask block removed after reject")
+  t.assert_true(text:find("%[result id=2 status=rejected%]") ~= nil, "pending result becomes rejected")
+  t.assert_true(text:find("Tool execution was rejected by user.", 1, true) ~= nil, "default rejection text")
   t.assert_true(text:find("%[me%]") ~= nil, "fresh me block after reject")
+  t.assert_true(vim.fn.filereadable(target) == 0, "rejected write does not happen")
+  t.assert_eq(state.get(bufnr).status, "idle", "buffer is idle after reject")
+  vim.fn.delete(dir, "rf")
 end)
 
-t.run("Answer [ask] with n and feedback note", function()
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_current_buf(bufnr)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-    "[me]",
-    "write a file",
-    "",
-    "[agent]",
-    '@write_file({"path": "a.txt", "content": "x"})',
-    "",
-    "[ask] Allow @write_file on `a.txt`? (y/N): n: don't write a.txt, write b.txt instead",
-    '@write_file({"path": "a.txt", "content": "x"})',
-    "",
-  })
-
-  state.get(bufnr).pending_tool = {
-    id = 3,
-    call = { name = "write_file", args = { path = "a.txt", content = "x" } },
-    config = {},
-  }
-  state.transition(bufnr, "awaiting_approval")
-
-  agentfile.on_save(bufnr)
+t.run("Rejecting with a reason keeps the reason in the result", function()
+  local bufnr = pending_chat(3, { name = "write_file", args = { path = "a.txt", content = "x" } })
+  agentfile.reject_tool(bufnr, "don't write a.txt, write b.txt instead")
 
   local text = message_text(bufnr)
-  t.assert_true(text:find("%[result id=3 status=rejected%]") ~= nil, "ask becomes result rejected")
+  t.assert_true(text:find("%[result id=3 status=rejected%]") ~= nil, "pending result becomes rejected")
   t.assert_true(text:find("don't write a%.txt, write b%.txt instead") ~= nil, "rejection reason included in result")
-  t.assert_true(text:find("%[ask%]") == nil, "ask block removed after reject")
   t.assert_true(text:find("%[me%]") ~= nil, "fresh me block after reject")
+end)
+
+t.run("Approve and reject with nothing pending only notify", function()
+  local bufnr = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(bufnr)
+  local lines = { "[me]", "hello", "", "[result id=9 status=ok]", "fine" }
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+
+  local notes = {}
+  local notify = vim.notify
+  vim.notify = function(msg) notes[#notes + 1] = msg end
+  agentfile.approve_tool(bufnr)
+  agentfile.reject_tool(bufnr, "late reason")
+  vim.notify = notify
+
+  t.assert_eq(#notes, 2, "both calls report a warning")
+  t.assert_true(notes[1]:find("No pending tool call to approve", 1, true) ~= nil, "approve message")
+  t.assert_true(notes[2]:find("No pending tool call to reject", 1, true) ~= nil, "reject message")
+  t.assert_eq(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), lines, "buffer untouched")
 end)
 
 t.run("Context meter is written to the latest [me] line", function()
@@ -199,27 +176,6 @@ t.run("Context meter is written to the latest [me] line", function()
     end
   end
   t.assert_eq(me.content, "hello", "context suffix is not part of the message")
-end)
-
-t.run("Stale [ask] is replaced with an error", function()
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_set_current_buf(bufnr)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-    "[me]",
-    "write a file",
-    "",
-    "[ask] Allow @write_file on `a.txt`? (y/N): y",
-    '@write_file({"path": "a.txt", "content": "x"})',
-    "",
-  })
-
-  -- No pending_tool: simulates a Neovim restart.
-  agentfile.on_save(bufnr)
-
-  local text = message_text(bufnr)
-  t.assert_true(text:find("%[error%]") ~= nil, "stale ask becomes an error block")
-  t.assert_true(text:find("%[ask%]") == nil, "stale ask removed")
-  t.assert_true(text:find("%[me%]") ~= nil, "fresh me block after stale ask")
 end)
 
 t.run("@done ends the loop explicitly", function()

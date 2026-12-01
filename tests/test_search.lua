@@ -31,10 +31,10 @@ local function with_project(fn)
   end
 end
 
-t.run("glob finds files recursively and skips hidden trees", function()
+t.run("search without pattern lists files by glob and skips hidden trees", function()
   with_project(function(root)
     local result = wait_for(function(cb)
-      tools.execute("glob", { pattern = "**/*.lua", path = root }, cb)
+      tools.execute("search", { glob = "**/*.lua", path = root }, cb)
     end)
     t.assert_true(result and result.ok, "glob succeeded")
     t.assert_true(result.text:find("a.lua", 1, true) ~= nil, "root file found")
@@ -43,17 +43,17 @@ t.run("glob finds files recursively and skips hidden trees", function()
     t.assert_true(result.text:find(".hidden/d.lua", 1, true) == nil, "hidden tree skipped")
 
     local dirs = wait_for(function(cb)
-      tools.execute("glob", { pattern = "**/*", path = root, type = "dir" }, cb)
+      tools.execute("search", { glob = "**/*", path = root, type = "dir" }, cb)
     end)
     t.assert_true(dirs and dirs.ok, "glob dirs succeeded")
     t.assert_true(dirs.text:find("sub", 1, true) ~= nil, "directory listed")
   end)
 end)
 
-t.run("grep searches contents and respects the glob filter", function()
+t.run("search with pattern searches contents and respects the glob filter", function()
   with_project(function(root)
     local result = wait_for(function(cb)
-      tools.execute("grep", { pattern = "foo", path = root, glob = "*.lua" }, cb)
+      tools.execute("search", { pattern = "foo", path = root, glob = "*.lua" }, cb)
     end)
     t.assert_true(result and result.ok, "grep succeeded")
     t.assert_true(result.text:find("a.lua:1", 1, true) ~= nil, "root match")
@@ -63,10 +63,10 @@ t.run("grep searches contents and respects the glob filter", function()
   end)
 end)
 
-t.run("grep supports fixed strings and no-match output", function()
+t.run("search supports fixed strings and no-match output", function()
   with_project(function(root)
     local literal = wait_for(function(cb)
-      tools.execute("grep", {
+      tools.execute("search", {
         pattern = "foo =",
         path = root,
         glob = "*.lua",
@@ -77,7 +77,7 @@ t.run("grep supports fixed strings and no-match output", function()
     t.assert_true(literal.text:find("a.lua:1", 1, true) ~= nil, "literal match found")
 
     local none = wait_for(function(cb)
-      tools.execute("grep", { pattern = "does-not-exist-xyz", path = root }, cb)
+      tools.execute("search", { pattern = "does-not-exist-xyz", path = root }, cb)
     end)
     t.assert_true(none and none.ok, "no-match is a successful search")
     t.assert_true(none.text:lower():find("no matches", 1, true) ~= nil, "no-match message")
@@ -122,7 +122,7 @@ t.run("run_command supports cwd, env, and timeout", function()
   end)
 end)
 
-t.run("AgentfileCancel kills a running command", function()
+t.run("Stop kills a running command", function()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_set_current_buf(buf)
   local buf_state = state.get(buf)

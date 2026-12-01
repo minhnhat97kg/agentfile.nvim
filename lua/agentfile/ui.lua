@@ -1,11 +1,9 @@
 -- lua/agentfile/ui.lua
-local markers = require("agentfile.markers")
 local state = require("agentfile.state")
+local Popup = require("nui.popup")
 
 local M = {}
-local fold_cache
 
-local context_ns = vim.api.nvim_create_namespace("agentfile_context")
 local info_cache = {}
 
 local DEFAULT_CONFIG = {
@@ -23,13 +21,6 @@ local STATUS = {
   streaming = { text = "generating", icon = "◐", hl = "AgentfileWinbarBusy" },
   tools_running = { text = "running tool", icon = "⚙", hl = "AgentfileWinbarBusy" },
   awaiting_approval = { text = "approval needed", icon = "!", hl = "AgentfileWinbarApproval" },
-}
-
-local STATUS_ICONS = {
-  ok = "✓",
-  error = "✗",
-  pending = "◌",
-  rejected = "⊘",
 }
 
 local function define_highlights()
@@ -64,6 +55,7 @@ function M.setup(opts)
   end
 
   define_highlights()
+  require("agentfile.render").define_highlights()
   M.refresh_winbars()
 end
 
@@ -76,22 +68,6 @@ local function truncate_text(s, max)
     return s
   end
   return vim.fn.strcharpart(s, 0, max - 1) .. "…"
-end
-
-local function truncate_display(s, max)
-  s = tostring(s or "")
-  if max <= 0 then
-    return ""
-  end
-  if vim.fn.strdisplaywidth(s) <= max then
-    return s
-  end
-
-  local chars = vim.fn.strchars(s)
-  while chars > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(s, 0, chars)) > max - 1 do
-    chars = chars - 1
-  end
-  return vim.fn.strcharpart(s, 0, chars) .. "…"
 end
 
 local function format_tokens(n)
@@ -118,13 +94,10 @@ local function buffer_info(bufnr)
 
   local info = { tick = tick, model = nil, limit = nil, max_steps = nil }
   pcall(function()
-    local parser = require("agentfile.parser")
-    local agent_config = require("agentfile.agent_config")
-    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    local fm = select(1, parser.parse_frontmatter(lines)) or {}
-    info.model = fm.model or fm.host
-    info.limit = tonumber(fm.context_window) or tonumber(fm.max_context)
-    local agent = select(1, agent_config.resolve(fm))
+    local cfg = require("agentfile.config").for_buffer(bufnr)
+    info.model = cfg.model
+    info.limit = tonumber(cfg.context_window)
+    local agent = select(1, require("agentfile.agent_config").resolve(cfg))
     if agent then
       info.max_steps = agent.max_steps
     end
@@ -262,151 +235,11 @@ function M.refresh_winbars()
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     if vim.api.nvim_win_is_valid(win) then
       local bufnr = vim.api.nvim_win_get_buf(win)
-      if vim.b[bufnr].agentfile_marker_syntax then
+      if vim.b[bufnr].agentfile_chat then
         M.apply_winbar(win)
       end
     end
   end
-end
-
---- Custom foldexpr for agentfile buffer
---- Automatically folds think blocks and result blocks
-function M.foldexpr(lnum)
-  local bufnr = vim.api.nvim_get_current_buf()
-  local tick = vim.api.nvim_buf_get_changedtick(bufnr)
-  local marker_key = vim.inspect(markers.all())
-  if not fold_cache or fold_cache.bufnr ~= bufnr or fold_cache.tick ~= tick
-    or fold_cache.marker_key ~= marker_key then
-    local parser = require("agentfile.parser")
-    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    local _, end_fm = parser.parse_frontmatter(lines)
-    local headers = {}
-    for _, block in ipairs(parser.parse_blocks(lines, end_fm + 1)) do
-      headers[block.start_line] = block.kind
-    end
-    fold_cache = { bufnr = bufnr, tick = tick, marker_key = marker_key, headers = headers }
-  end
-  local kind = fold_cache.headers[lnum]
-
-  if kind == "think" or kind == "result" then
-    return ">1"
-  end
-
-  if kind == "system" or kind == "me" or kind == "agent" or kind == "ask" or kind == "reset" or kind == "error" or kind == "done" then
-    return "0"
-  end
-
-  -- Keep current fold level
-  return "="
-end
-
---- Build a one-line fold summary. Extracted so it can be tested without
---- entering an actual fold.
----@param start_line number
----@param end_line number
----@return string
-function M.fold_summary(start_line, end_line)
-  local line = vim.fn.getline(start_line)
-  local kind, extra = markers.kind_of(line)
-  local count = math.max(1, end_line - start_line + 1)
-
-  local label = kind or "fold"
-  local icon = ""
-  if kind == "result" then
-    local _, status = markers.parse_result_attrs(extra)
-    label = status and ("result " .. status) or "result"
-    icon = STATUS_ICONS[status] or ""
-  elseif kind == "think" then
-    icon = "…"
-  elseif kind == "error" then
-    icon = "!"
-  elseif kind == "ask" then
-    icon = "?"
-  elseif kind == "done" then
-    icon = "✓"
-  end
-
-  local head = string.format(
-    "+-- %s%s · %d lines",
-    icon ~= "" and (icon .. " ") or "",
-    label,
-    count
-  )
-
-  -- First non-empty content line gives the fold a useful preview.
-  local preview = ""
-  for i = start_line + 1, end_line do
-    local l = vim.fn.getline(i)
-    if l and l:find("%S") then
-      preview = l
-      break
-    end
-  end
-  preview = preview:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-
-  if preview ~= "" then
-    local width = 0
-    pcall(function()
-      width = vim.api.nvim_win_get_width(0)
-    end)
-    if width <= 0 then
-      width = 100
-    end
-    local avail = width - vim.fn.strdisplaywidth(head) - 3
-    if avail > 8 then
-      head = head .. ": " .. truncate_display(preview, avail)
-    end
-  end
-
-  return head
-end
-
-function M.foldtext()
-  return M.fold_summary(vim.v.foldstart, vim.v.foldend)
-end
-
---- Clear the context meter highlight for a buffer.
----@param bufnr number
-function M.clear_context(bufnr)
-  if vim.api.nvim_buf_is_valid(bufnr) then
-    pcall(vim.api.nvim_buf_clear_namespace, bufnr, context_ns, 0, -1)
-  end
-end
-
---- Color the `(context used/limit ...)` suffix by budget pressure.
----@param bufnr number
----@param line number 1-based marker line
----@param start_col number 0-based byte column
----@param end_col number 0-based exclusive byte column
----@param used number|nil
----@param limit number|nil
-function M.highlight_context(bufnr, line, start_col, end_col, used, limit)
-  if not vim.api.nvim_buf_is_valid(bufnr) then
-    return
-  end
-
-  local line_text = vim.api.nvim_buf_get_lines(bufnr, line - 1, line, false)[1] or ""
-  local max_col = #line_text
-  start_col = math.max(0, math.min(start_col, max_col))
-  end_col = math.max(0, math.min(end_col, max_col))
-  if end_col <= start_col then
-    return
-  end
-
-  M.clear_context(bufnr)
-
-  used = tonumber(used)
-  limit = tonumber(limit)
-  local ratio = (used and limit and limit > 0) and (used / limit) or 0
-  local group = ratio >= 0.9 and "AgentfileContextError"
-    or ratio >= 0.7 and "AgentfileContextWarn"
-    or "AgentfileContext"
-
-  pcall(vim.api.nvim_buf_set_extmark, bufnr, context_ns, line - 1, start_col, {
-    end_col = end_col,
-    hl_group = group,
-    priority = 200,
-  })
 end
 
 --- Show floating hover doc for @tool_name under cursor
@@ -479,66 +312,25 @@ function M.hover_tool(bufnr)
   })
 end
 
-local SYNTAX_GROUPS = {
-  system = "agentfileSystem",
-  me = "agentfileMe",
-  think = "agentfileThinkHeader",
-  agent = "agentfileAgent",
-  result = "agentfileResult",
-  ask = "agentfileAsk",
-  reset = "agentfileReset",
-  error = "agentfileError",
-  done = "agentfileDone",
-}
-
---- Highlight the active (possibly custom) markers in this buffer.
-function M.apply_marker_syntax(bufnr)
-  vim.api.nvim_buf_call(bufnr, function()
-    for kind, group in pairs(SYNTAX_GROUPS) do
-      local pattern = markers.vim_pattern(kind)
-      if pattern then
-        pcall(vim.cmd, "syntax match " .. group .. " /" .. pattern .. "/")
-      end
-    end
-  end)
-end
-
 function M.setup_buffer(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
 
   -- Buffer numbers are reused after deletion; drop cached data for a fresh
   -- buffer before reading its frontmatter.
   info_cache[bufnr] = nil
-  fold_cache = nil
-
-  -- Window options are per-window, so apply them to every window showing
-  -- this buffer (the buffer may be hidden; BufWinEnter will retry later).
-  for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
-    vim.wo[win].foldmethod = "expr"
-    vim.wo[win].foldexpr = "v:lua.require('agentfile.ui').foldexpr(v:lnum)"
-    vim.wo[win].foldtext = "v:lua.require('agentfile.ui').foldtext()"
-    vim.wo[win].foldenable = true
-    M.apply_winbar(win)
-  end
-
-  -- Make sure custom markers are highlighted too (only once per buffer).
-  if not vim.b[bufnr].agentfile_marker_syntax then
-    vim.b[bufnr].agentfile_marker_syntax = true
-    M.apply_marker_syntax(bufnr)
-  end
 
   -- Set buffer local keymaps
   local opts = { buffer = bufnr, silent = true, noremap = true }
   vim.keymap.set("n", "K", function() M.hover_tool(bufnr) end, vim.tbl_extend("force", opts, { desc = "Show tool hover doc" }))
-  vim.keymap.set("n", "<leader>ay", "<cmd>AgentfileApprove<CR>", vim.tbl_extend("force", opts, { desc = "Approve pending tool (or edit [ask] to y)" }))
-  vim.keymap.set("n", "<leader>an", "<cmd>AgentfileReject<CR>", vim.tbl_extend("force", opts, { desc = "Reject pending tool (or edit [ask] to n)" }))
-  vim.keymap.set("n", "<leader>ax", "<cmd>AgentfileCancel<CR>", vim.tbl_extend("force", opts, { desc = "Cancel running stream" }))
-  vim.keymap.set("n", "<leader>as", "<cmd>AgentfileSend<CR>", vim.tbl_extend("force", opts, { desc = "Force send turn" }))
-  vim.keymap.set("n", "<leader>au", "<cmd>AgentfileUndo<CR>", vim.tbl_extend("force", opts, { desc = "Undo file modification of tool under cursor" }))
-  vim.keymap.set("n", "<leader>aD", "<cmd>AgentfileDiff<CR>", vim.tbl_extend("force", opts, { desc = "Show diff of tool modification" }))
+
+  -- Blocks, folds and window options (conceal, folds) live in agentfile.render.
+  require("agentfile.render").attach(bufnr)
 end
 
 --- Toggle a side panel vertical split for the chat buffer.
+--- Hiding the chat when it is the only window switches that window to an
+--- empty buffer, since closing the last window is an error (E444). The chat
+--- buffer stays loaded, so unsaved changes are kept.
 ---@param path? string
 ---@param width_ratio? number
 function M.toggle_chat(path, width_ratio)
@@ -550,8 +342,11 @@ function M.toggle_chat(path, width_ratio)
     if vim.api.nvim_win_is_valid(win) then
       local b = vim.api.nvim_win_get_buf(win)
       if vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_get_name(b) == target_full then
-        -- Close the window
-        vim.api.nvim_win_close(win, true)
+        if #vim.api.nvim_list_wins() > 1 then
+          vim.api.nvim_win_close(win, true)
+        else
+          vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
+        end
         return
       end
     end
@@ -565,8 +360,8 @@ function M.toggle_chat(path, width_ratio)
   require("agentfile").open(path)
 end
 
---- Stream long-running command output into a small floating window.
---- The window appears only after 250ms so quick commands do not flicker.
+--- Stream long-running command output into a small nui popup that never takes
+--- focus. The popup appears only after 250ms so quick commands do not flicker.
 ---@param title? string
 ---@return table # { append(text), close() }
 function M.command_progress(title)
@@ -574,23 +369,23 @@ function M.command_progress(title)
 
   local progress = {
     lines = {},
-    buf = nil,
-    win = nil,
+    popup = nil,
     timer = nil,
     closed = false,
     render_pending = false,
   }
 
   local function render()
-    if progress.closed or not progress.win or not vim.api.nvim_win_is_valid(progress.win) then
+    local popup = progress.popup
+    if progress.closed or not popup or not popup.winid or not vim.api.nvim_win_is_valid(popup.winid) then
       return
     end
-    pcall(vim.api.nvim_buf_set_lines, progress.buf, 0, -1, false, progress.lines)
-    pcall(vim.api.nvim_win_set_cursor, progress.win, { math.max(1, #progress.lines), 0 })
+    pcall(vim.api.nvim_buf_set_lines, popup.bufnr, 0, -1, false, progress.lines)
+    pcall(vim.api.nvim_win_set_cursor, popup.winid, { math.max(1, #progress.lines), 0 })
   end
 
   local function open()
-    if progress.closed or (progress.win and vim.api.nvim_win_is_valid(progress.win)) then
+    if progress.closed or progress.popup then
       return
     end
 
@@ -599,40 +394,29 @@ function M.command_progress(title)
     local height = math.min(12, math.max(4, math.floor(vim.o.lines * 0.25)))
     height = math.max(3, math.min(height, vim.o.lines - 2))
 
-    local buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[buf].buftype = "nofile"
-    vim.bo[buf].bufhidden = "wipe"
-    vim.bo[buf].swapfile = false
-    vim.bo[buf].modifiable = true
-    vim.bo[buf].filetype = "log"
-
-    local ok, win = pcall(vim.api.nvim_open_win, buf, false, {
+    local popup = Popup({
+      enter = false,
+      focusable = false,
       relative = "editor",
+      position = { row = vim.o.lines - 2, col = vim.o.columns - 2 },
+      size = { width = width, height = height },
       anchor = "SE",
-      row = vim.o.lines - 2,
-      col = vim.o.columns - 2,
-      width = width,
-      height = height,
-      style = "minimal",
-      border = "rounded",
-      title = " " .. title .. " ",
-      title_pos = "center",
+      border = {
+        style = "rounded",
+        text = { top = " " .. title .. " ", top_align = "center" },
+      },
+      buf_options = { filetype = "log", buftype = "nofile", bufhidden = "wipe", swapfile = false },
+      win_options = {
+        wrap = false,
+        number = false,
+        relativenumber = false,
+        signcolumn = "no",
+        foldenable = false,
+        winhighlight = "NormalFloat:NormalFloat",
+      },
     })
-    if not ok then
-      pcall(vim.api.nvim_buf_delete, buf, { force = true })
-      return
-    end
-
-    progress.buf = buf
-    progress.win = win
-    pcall(function()
-      vim.wo[win].wrap = false
-      vim.wo[win].number = false
-      vim.wo[win].relativenumber = false
-      vim.wo[win].signcolumn = "no"
-      vim.wo[win].foldenable = false
-      vim.wo[win].winhighlight = "NormalFloat:NormalFloat"
-    end)
+    popup:mount()
+    progress.popup = popup
     render()
   end
 
@@ -648,14 +432,14 @@ function M.command_progress(title)
       table.remove(self.lines, 1)
     end
 
-    if not self.timer and not self.win then
+    if not self.timer and not self.popup then
       self.timer = vim.defer_fn(function()
         self.timer = nil
         open()
       end, 250)
       return
     end
-    if not self.win then
+    if not self.popup then
       return
     end
 
@@ -681,52 +465,83 @@ function M.command_progress(title)
       end)
       self.timer = nil
     end
-    if self.win and vim.api.nvim_win_is_valid(self.win) then
-      pcall(vim.api.nvim_win_close, self.win, true)
+    if self.popup then
+      pcall(function() self.popup:unmount() end)
+      self.popup = nil
     end
-    if self.buf and vim.api.nvim_buf_is_valid(self.buf) then
-      pcall(vim.api.nvim_buf_delete, self.buf, { force = true })
-    end
-    self.win = nil
-    self.buf = nil
   end
 
   return progress
 end
 
---- Show unified diff in a temporary scratch split.
----@param diff_text string
----@param title? string
-function M.show_diff_split(diff_text, title)
-  title = title or "Tool Diff"
-  local width = math.max(40, math.floor(vim.o.columns * 0.45))
-  width = math.min(width, math.max(40, vim.o.columns - 10))
-  vim.cmd("botright " .. tostring(width) .. "vsplit")
+--- Single-line text for the approval prompt. Newlines become " ⏎ " so a
+--- multi-line command is shown in full.
+local function prompt_text(s)
+  return (tostring(s or ""):gsub("\r", ""):gsub("\n", " ⏎ "))
+end
 
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_win_set_buf(0, bufnr)
-  vim.bo[bufnr].buftype = "nofile"
-  vim.bo[bufnr].bufhidden = "wipe"
-  vim.bo[bufnr].swapfile = false
-  vim.bo[bufnr].filetype = "diff"
-  pcall(vim.api.nvim_buf_set_name, bufnr, title)
+local function shorten_tail(s, max)
+  s = tostring(s or "")
+  if #s <= max then
+    return s
+  end
+  return "..." .. s:sub(-(max - 3))
+end
 
-  local lines = vim.split(diff_text, "\n", { plain = true })
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-  vim.bo[bufnr].modifiable = false
+--- One-line summary of a tool call for the approval prompt.
+---@param call table
+---@return string
+local function ask_summary(call)
+  local name = call.name or "tool"
+  local args = call.args or {}
 
-  -- A compact diff view: no line numbers/signs, no wrapping.
-  pcall(function()
-    vim.wo[0].number = false
-    vim.wo[0].relativenumber = false
-    vim.wo[0].signcolumn = "no"
-    vim.wo[0].wrap = false
-    vim.wo[0].foldenable = false
-    vim.wo[0].winbar = " " .. title:gsub("%%", "%%%%") .. "  %#AgentfileWinbarMuted#q: close%*"
+  if name == "run_command" then
+    local text = string.format("Run `%s`", prompt_text(args.command))
+    local extra = {}
+    if args.cwd ~= nil and args.cwd ~= "" then
+      extra[#extra + 1] = "cwd: " .. prompt_text(args.cwd)
+    end
+    if type(args.env) == "table" and next(args.env) ~= nil then
+      local keys = vim.tbl_keys(args.env)
+      table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+      local env = {}
+      for _, k in ipairs(keys) do
+        env[#env + 1] = prompt_text(k) .. "=" .. prompt_text(args.env[k])
+      end
+      extra[#extra + 1] = "env: " .. table.concat(env, " ")
+    end
+    if args.stdin ~= nil and args.stdin ~= "" then
+      extra[#extra + 1] = "stdin: " .. prompt_text(args.stdin)
+    end
+    if #extra > 0 then
+      text = text .. " (" .. table.concat(extra, "; ") .. ")"
+    end
+    return text .. "?"
+  elseif args.path ~= nil then
+    -- Keep the file name visible even for long absolute paths.
+    return string.format("Allow @%s on `%s`?", name, shorten_tail(args.path, 70))
+  end
+  return string.format("Allow @%s?", name)
+end
+
+--- Ask before a model tool call runs. Choices: "allow", "deny" (also dismissing
+--- the prompt), or "reject" with an optional reason. Exactly one choice is
+--- passed to on_choice; the caller owns the stale checks.
+---@param call table
+---@param on_choice fun(choice: string, reason?: string)
+function M.confirm_tool(call, on_choice)
+  local items = { "Deny", "Allow", "Reject with reason" }
+  vim.ui.select(items, { prompt = "Agentfile: " .. ask_summary(call) }, function(choice)
+    if choice == "Allow" then
+      on_choice("allow")
+    elseif choice == "Reject with reason" then
+      vim.ui.input({ prompt = "Rejection reason (empty to reject): " }, function(reason)
+        on_choice("reject", (reason and reason ~= "") and reason or nil)
+      end)
+    else
+      on_choice("deny")
+    end
   end)
-
-  -- Map q to close
-  vim.keymap.set("n", "q", "<cmd>close<CR>", { buffer = bufnr, silent = true })
 end
 
 return M

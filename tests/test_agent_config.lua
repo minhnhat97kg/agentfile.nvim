@@ -20,7 +20,6 @@ t.run("Nested agent config and validation", function()
   t.assert_eq(resolved.retries, 2, "default retries")
   t.assert_eq(resolved.retry_delay_ms, 1000, "default retry delay")
   t.assert_eq(config.resolve({}).max_steps, 4, "small-model default")
-  t.assert_eq(config.resolve({ max_iterations = 10 }).max_steps, 11, "legacy tool-round limit")
   for _, value in ipairs({ 0, -1, 1.5, "four", false }) do
     t.assert_eq(config.resolve({ agent = { max_steps = value } }), nil, "invalid step limit")
   end

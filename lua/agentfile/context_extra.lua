@@ -1,4 +1,6 @@
 -- lua/agentfile/context_extra.lua
+local tool_result = require("agentfile.tool_result")
+
 local M = {}
 
 local severity_names = {
@@ -16,7 +18,8 @@ function M.format_diagnostic_items(items)
     return ""
   end
 
-  local lines = { "### LSP Diagnostics", "" }
+  -- Diagnostic messages are external text: keep them inside a literal envelope.
+  local body = {}
   for _, d in ipairs(items) do
     local sev = severity_names[d.severity] or "INFO"
     local buf_name = vim.api.nvim_buf_is_valid(d.bufnr or 0) and vim.api.nvim_buf_get_name(d.bufnr) or "buffer"
@@ -24,8 +27,12 @@ function M.format_diagnostic_items(items)
     local lnum = (d.lnum or 0) + 1
     local col = (d.col or 0) + 1
     local src = d.source and (" (" .. d.source .. ")") or ""
-    table.insert(lines, string.format("- `%s:%d:%d` [%s]%s: %s", rel_path, lnum, col, sev, src, d.message))
+    local message = tostring(d.message or ""):gsub("\r", "")
+    vim.list_extend(body, vim.split(string.format("- `%s:%d:%d` [%s]%s: %s", rel_path, lnum, col, sev, src, message), "\n", { plain = true }))
   end
+
+  local lines = { "### LSP Diagnostics", "" }
+  vim.list_extend(lines, tool_result.context_lines(body, "text"))
   return table.concat(lines, "\n")
 end
 
@@ -59,7 +66,7 @@ function M.format_diff_output(diff_str)
   if diff_str == "" then
     return "No git changes detected."
   end
-  return "```diff\n" .. diff_str .. "\n```"
+  return table.concat(tool_result.context_lines(vim.split(diff_str, "\n", { plain = true }), "diff"), "\n")
 end
 
 --- Get git diff as formatted markdown string.

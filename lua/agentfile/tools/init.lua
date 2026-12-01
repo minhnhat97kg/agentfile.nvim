@@ -1,10 +1,7 @@
 -- lua/agentfile/tools/init.lua
 local fs = require("agentfile.tools.fs")
 local shell = require("agentfile.tools.shell")
-local image = require("agentfile.tools.image")
 local search = require("agentfile.tools.search")
-local symbols = require("agentfile.tools.symbols")
-local patch = require("agentfile.tools.patch")
 
 local M = {}
 
@@ -111,7 +108,7 @@ TOOL CALLING RULES:
 1. Write tool calls at the start of a line in format: @tool_name({"param": "value"})
 2. Never wrap tool calls in code fences or quotes.
 3. Call tools yourself directly; do NOT ask the user to run commands.
-4. Batch read-only calls, but use at most ONE file-modifying or command call (@write_file, @edit_file, @apply_patch, @run_command) per turn.
+4. Batch read-only calls, but use at most ONE file-modifying or command call (@write_file, @edit_file, @run_command) per turn.
 5. If a tool fails, read the error message carefully and fix the issue; do not repeat identical failing calls.
 6. When the task is complete, call @done({"summary": "what changed and how it was verified"}) as the only call in that turn.
 7. For multi-line code or scripts, use a heredoc so you never have to escape quotes/newlines inside a JSON string:
@@ -120,8 +117,7 @@ TOOL CALLING RULES:
    func main() { println("hi") }
    EOF
    The body between the markers is the file content (for write_file), the replacement (for edit_file), or the command (for run_command).
-8. Locate files with @glob and search contents with @grep before reading many files. Prefer a narrow path/glob and a specific pattern.
-9. Use @symbols to map a directory's structure and @skeleton to get a pruned view of a file before editing; read the real file range with @read_file only when you need exact code.
+8. Find text in files with @search({"pattern": "..."}) and list files by name with @search({"glob": "*.lua"}) before reading many files. Prefer a narrow path/glob and a specific pattern.
 
 Correct:
 @read_file({"path": "src/main.rs"})
@@ -131,72 +127,6 @@ Wrong:
 ```bash
 @list_files({"path": "."})
 ```]]
-end
-
---- Parse a registry parameter description into a JSON-schema type.
----@param desc string
----@return string type, boolean optional
-local function param_type(desc)
-  local text = tostring(desc or "")
-  local lower = text:lower()
-  local optional = lower:find("optional", 1, true) ~= nil
-  local kind = lower:match("^(%a+)")
-  local map = {
-    string = "string",
-    number = "number",
-    integer = "integer",
-    boolean = "boolean",
-    array = "array",
-    object = "object",
-  }
-  return map[kind] or "string", optional
-end
-
---- Build OpenAI-style function schemas for native tool calling.
----@param skill_names? string[]
----@return table[]
-function M.schemas(skill_names)
-  local requested_set = nil
-  if skill_names and #skill_names > 0 then
-    requested_set = {}
-    for _, name in ipairs(skill_names) do requested_set[name] = true end
-  end
-
-  local names = {}
-  for name, spec in pairs(registry) do
-    if not spec.hidden and (not requested_set or requested_set[name]) then
-      names[#names + 1] = name
-    end
-  end
-  table.sort(names)
-
-  local out = {}
-  for _, name in ipairs(names) do
-    local spec = registry[name]
-    local properties, required = {}, {}
-    local params = {}
-    for param in pairs(spec.parameters or {}) do params[#params + 1] = param end
-    table.sort(params)
-    for _, param in ipairs(params) do
-      local desc = tostring(spec.parameters[param])
-      local typ, optional = param_type(desc)
-      properties[param] = { type = typ, description = desc }
-      if not optional then required[#required + 1] = param end
-    end
-
-    local parameters = { type = "object", properties = properties }
-    if #required > 0 then parameters.required = required end
-
-    out[#out + 1] = {
-      type = "function",
-      ["function"] = {
-        name = name,
-        description = spec.description or "",
-        parameters = parameters,
-      },
-    }
-  end
-  return out
 end
 
 --- Execute a tool by name
@@ -241,18 +171,6 @@ M.register("edit_file", {
   run = fs.edit_file
 })
 
-M.register("apply_patch", {
-  description = "Apply a unified diff (one or more @@ hunks) to a file. Prefer this for multi-site edits; supports small line-offset fuzz",
-  parameters = {
-    path = "string",
-    patch = "string (unified diff, or heredoc body)",
-    fuzz = "number (optional, default 3)",
-  },
-  example = '@apply_patch({"path": "src/main.lua"}) <<\'EOF\'\n@@ -1,2 +1,3 @@\n-return a\n+local x = a\n+return x\nEOF',
-  is_dangerous = true,
-  run = patch.apply
-})
-
 M.register("list_files", {
   description = "List directory entries with paths ready to use in read_file/list_files; use recursive=true to walk a small tree",
   parameters = {
@@ -266,58 +184,22 @@ M.register("list_files", {
   run = fs.list_files
 })
 
-M.register("grep", {
-  description = "Search file contents recursively (ripgrep when available). Prefer this over reading many files; returns path:line: text",
+M.register("search", {
+  description = "Search file contents with a regex (pattern), or list files by glob when pattern is omitted. Uses ripgrep when available; results are path:line: text",
   parameters = {
-    pattern = "string (regex; use fixed_strings for literal text)",
+    pattern = "string (optional; regex for file contents, use fixed_strings for literal text; omit to list files)",
+    glob = "string (optional, e.g. *.lua or src/**/*.ts; filters content matches or selects files when pattern is omitted)",
     path = "string (optional, defaults to .)",
-    glob = "string (optional, e.g. *.lua or src/**/*.ts)",
+    type = "string (optional, for file listing only: file, dir, or all; default file)",
     case_sensitive = "boolean (optional; default smart-case)",
     fixed_strings = "boolean (optional)",
     context_lines = "number (optional, default 0)",
     max_results = "number (optional, default 100)",
     timeout_ms = "number (optional, default 30000)",
   },
-  example = '@grep({"pattern": "tool_calls", "path": "lua", "glob": "*.lua"})',
+  example = '@search({"pattern": "tool_calls", "path": "lua", "glob": "*.lua"})',
   is_dangerous = false,
-  run = search.grep
-})
-
-M.register("glob", {
-  description = "Find files or directories by glob pattern (e.g. **/*.lua) without reading file contents",
-  parameters = {
-    pattern = "string (optional, default **/*)",
-    path = "string (optional, defaults to .)",
-    type = "string (optional: file, dir, or all; default file)",
-    max_results = "number (optional, default 500)",
-  },
-  example = '@glob({"pattern": "**/*.lua", "path": "lua"})',
-  is_dangerous = false,
-  run = search.glob
-})
-
-M.register("symbols", {
-  description = "List top-level symbols (functions, classes, structs) in files matching a path/glob, to map code structure without reading whole files",
-  parameters = {
-    path = "string (optional, defaults to .)",
-    glob = "string (optional, default **/*)",
-    max_files = "number (optional, default 50)",
-    max_symbols = "number (optional, default 500)",
-  },
-  example = '@symbols({"path": "lua/agentfile", "glob": "*.lua"})',
-  is_dangerous = false,
-  run = symbols.symbols
-})
-
-M.register("skeleton", {
-  description = "Return a pruned view of a file: imports + declaration signatures, with full bodies only for the focused symbol. Saves context before editing",
-  parameters = {
-    path = "string",
-    focus = "string (optional, symbol name to include in full)",
-  },
-  example = '@skeleton({"path": "lua/agentfile/ui.lua", "focus": "winbar"})',
-  is_dangerous = false,
-  run = symbols.skeleton
+  run = search.search
 })
 
 M.register("run_command", {
@@ -332,23 +214,6 @@ M.register("run_command", {
   example = '@run_command({"command": "cargo test", "timeout_ms": 120000})',
   is_dangerous = true,
   run = shell.run_command
-})
-
-M.register("send_image", {
-  description = "Attach and send an image file (PNG, JPG, WEBP, GIF, SVG) to the model for multimodal inspection",
-  parameters = { path = "string", caption = "string (optional)" },
-  example = '@send_image({"path": "doc/screenshot.png", "caption": "UI layout"})',
-  is_dangerous = false,
-  run = image.send_image
-})
-
-M.register("view_image", {
-  description = "Alias for send_image: inspect an image file in the project",
-  parameters = { path = "string", caption = "string (optional)" },
-  example = '@view_image({"path": "doc/diagram.png"})',
-  is_dangerous = false,
-  hidden = true,
-  run = image.send_image
 })
 
 M.register("done", {

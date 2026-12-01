@@ -35,6 +35,11 @@ function M.run(suite_name, fn)
   end
 end
 
+-- nui.nvim (required by the UI). NUI_PATH overrides the default install.
+local nui_path = os.getenv("NUI_PATH")
+  or (os.getenv("HOME") .. "/.local/share/nvim/site/pack/core/opt/nui.nvim")
+vim.opt.rtp:append(nui_path)
+
 -- Add project root to package.path
 local current_dir = vim.fn.getcwd()
 package.path = current_dir .. "/lua/?.lua;" .. current_dir .. "/lua/?/init.lua;" .. package.path

@@ -16,10 +16,9 @@ function M.resolve(config)
     return nil, "agent.enabled must be true or false"
   end
 
-  -- Legacy max_iterations counted tool rounds, followed by a model response.
   local max_steps = agent.max_steps
   if max_steps == nil then
-    max_steps = config.max_iterations and (tonumber(config.max_iterations) or 0) + 1 or 4
+    max_steps = require("agentfile.config").BUILTIN.agent.max_steps
   end
   if type(max_steps) ~= "number" or max_steps < 1 or max_steps == math.huge
     or max_steps ~= math.floor(max_steps) then

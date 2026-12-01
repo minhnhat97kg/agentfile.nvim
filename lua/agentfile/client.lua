@@ -1,4 +1,6 @@
 -- lua/agentfile/client.lua
+local BUILTIN = require("agentfile.config").BUILTIN
+
 local M = {}
 
 --- Create a new stream parser object to handle SSE lines and think/agent split
@@ -10,7 +12,6 @@ function M.new_stream_parser()
     http_code = nil,
     finish_reason = nil,
     usage = nil,
-    tool_calls = {},
   }
 
   function self:feed(chunk, callbacks)
@@ -55,31 +56,6 @@ function M.new_stream_parser()
             end
             local delta = choice.delta
             if type(delta) == "table" then
-              -- Native tool calls arrive as incremental deltas keyed by index.
-              if type(delta.tool_calls) == "table" then
-                for _, tc in ipairs(delta.tool_calls) do
-                  if type(tc) == "table" then
-                    local idx = (tonumber(tc.index) or 0) + 1
-                    local slot = self.tool_calls[idx]
-                    if not slot then
-                      slot = { id = "", type = "function", ["function"] = { name = "", arguments = "" } }
-                      self.tool_calls[idx] = slot
-                    end
-                    if type(tc.id) == "string" and tc.id ~= "" then
-                      slot.id = tc.id
-                    end
-                    if type(tc["function"]) == "table" then
-                      if type(tc["function"].name) == "string" then
-                        slot["function"].name = slot["function"].name .. tc["function"].name
-                      end
-                      if type(tc["function"].arguments) == "string" then
-                        slot["function"].arguments = slot["function"].arguments .. tc["function"].arguments
-                      end
-                    end
-                  end
-                end
-              end
-
               -- 1. Check reasoning_content (DeepSeek / OpenRouter / vLLM)
               local reasoning = type(delta.reasoning_content) == "string" and delta.reasoning_content
                 or (type(delta.reasoning) == "string" and delta.reasoning or nil)
@@ -180,7 +156,7 @@ end
 ---@return table
 function M.build_payload(config, messages)
   local payload = {
-    model = config.model or "gpt-4o",
+    model = config.model or BUILTIN.model,
     messages = messages,
     stream = true,
   }
@@ -190,10 +166,6 @@ function M.build_payload(config, messages)
   -- default to off and fall back to the character/4 estimate.
   if config.include_usage == true then
     payload.stream_options = { include_usage = true }
-  end
-  if type(config.tools) == "table" and #config.tools > 0 then
-    payload.tools = config.tools
-    payload.tool_choice = config.tool_choice or "auto"
   end
   if config.temperature ~= nil then payload.temperature = config.temperature end
   if config.top_p ~= nil then payload.top_p = config.top_p end
@@ -261,7 +233,7 @@ end
 ---@return table # cancellable job handle
 function M.stream_chat(config, messages, callbacks)
   callbacks = callbacks or {}
-  local host = config.host or "https://api.openai.com/v1"
+  local host = config.host or BUILTIN.host
   -- Normalize endpoint URL
   if not host:match("/chat/completions$") then
     host = host:gsub("/+$", "") .. "/chat/completions"
@@ -303,7 +275,7 @@ function M.stream_chat(config, messages, callbacks)
       "-S", -- but still show errors
       "--connect-timeout", "10",
       "-X", "POST",
-      host,
+      "--url", host, -- explicit: a host starting with "-" is never read as an option
       "-w", "\n%{http_code}",
     }
 
@@ -384,7 +356,6 @@ function M.stream_chat(config, messages, callbacks)
               finish_reason = parser_state.finish_reason,
               usage = parser_state.usage,
               http_code = parser_state.http_code,
-              tool_calls = parser_state.tool_calls,
             })
           end
         end

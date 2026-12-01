@@ -1,5 +1,6 @@
 -- lua/agentfile/tools/search.lua
 local truncate = require("agentfile.tools.truncate")
+local confine = require("agentfile.tools.confine")
 
 local M = {}
 local uv = vim.uv or vim.loop
@@ -49,9 +50,11 @@ local function is_ignored(path, root)
   return false
 end
 
-local function expand_glob(root, pattern)
+--- Files and directories below root matching pattern. With `confine` (a real
+--- directory), anything resolving outside it, or named .env, is left out.
+local function expand_glob(root, pattern, confine_root)
   if vim.fn.isdirectory(root) == 0 then
-    return vim.fn.filereadable(root) == 1 and { root } or {}
+    return vim.fn.filereadable(root) == 1 and confine.allowed(root, confine_root) and { root } or {}
   end
 
   pattern = type(pattern) == "string" and pattern or ""
@@ -72,7 +75,7 @@ local function expand_glob(root, pattern)
       full = root .. "/" .. full
     end
     full = vim.fs.normalize(full)
-    if not is_ignored(full, root) then
+    if not is_ignored(full, root) and confine.allowed(full, confine_root) then
       local readable = vim.fn.filereadable(full) == 1
       local directory = vim.fn.isdirectory(full) == 1
       if readable or directory then
@@ -182,7 +185,9 @@ local function rg_grep(pattern, args, root, cb, context)
             local path = type(d.path) == "table" and d.path.text or nil
             local lnum = tonumber(d.line_number)
             local text = type(d.lines) == "table" and d.lines.text or ""
-            if path and lnum then
+            -- ripgrep does not follow symlinks; this also drops any path that
+            -- resolves outside the confined directory or is a .env file.
+            if path and lnum and confine.allowed(path, context and context.confine) then
               if data.type == "match" then
                 matches = matches + 1
               end
@@ -214,7 +219,7 @@ local function lua_grep(pattern, args, root, cb, context)
   if max_results < 1 then max_results = 1 end
   local context_lines = tonumber(args.context_lines) or 0
   if context_lines < 0 then context_lines = 0 end
-  local files = expand_glob(root, args.glob)
+  local files = expand_glob(root, args.glob, context and context.confine)
   local fixed = args.fixed_strings == true
   local case_sensitive = args.case_sensitive
   if case_sensitive == nil then
@@ -292,6 +297,10 @@ function M.grep(args, cb, context)
   if type(pattern) ~= "string" or pattern == "" then
     return cb(false, "Error: 'pattern' argument is required for grep")
   end
+  if context and context.confine then
+    local why = confine.refuse_path(args.path or ".", context.confine) or confine.refuse_glob(args.glob)
+    if why then return cb(false, "Error: " .. why) end
+  end
 
   local root = normalize_root(args.path)
   if vim.fn.isdirectory(root) == 0 and vim.fn.filereadable(root) == 0 then
@@ -310,6 +319,10 @@ end
 ---@param context? table
 function M.glob(args, cb, context)
   local pattern = type(args.pattern) == "string" and args.pattern or ""
+  if context and context.confine then
+    local why = confine.refuse_path(args.path or ".", context.confine) or confine.refuse_glob(pattern)
+    if why then return cb(false, "Error: " .. why) end
+  end
   if pattern == "" then
     pattern = "**/*"
   end
@@ -328,7 +341,7 @@ function M.glob(args, cb, context)
   if max_results < 1 then max_results = 1 end
 
   local out = {}
-  for _, path in ipairs(expand_glob(root, pattern)) do
+  for _, path in ipairs(expand_glob(root, pattern, context and context.confine)) do
     local is_dir = vim.fn.isdirectory(path) == 1
     local include = kind == "all"
       or (kind == "dir" and is_dir)
@@ -352,12 +365,21 @@ function M.glob(args, cb, context)
   cb(true, result_text(header, lines, footer, context))
 end
 
---- Shared file expansion for other tools.
----@param root string
----@param pattern? string
----@return string[]
-function M.files(root, pattern)
-  return expand_glob(normalize_root(root), pattern)
+--- One tool for both jobs: a non-empty pattern searches file contents (glob
+--- filters files); without a pattern, files matching glob are listed.
+---@param args table
+---@param cb function(success: boolean, result: string)
+---@param context? table
+function M.search(args, cb, context)
+  if type(args.pattern) == "string" and args.pattern ~= "" then
+    return M.grep(args, cb, context)
+  end
+  return M.glob({
+    pattern = args.glob,
+    path = args.path,
+    type = args.type,
+    max_results = args.max_results,
+  }, cb, context)
 end
 
 return M

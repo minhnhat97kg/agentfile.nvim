@@ -1,341 +1,185 @@
-*agentfile.txt*       A single-buffer AI agent workspace for Neovim
-
-Author: Agentfile Team
-License: MIT
+*agentfile.txt*       A single-buffer AI agent chat for Neovim
 
 ==============================================================================
 CONTENTS                                                    *agentfile-contents*
 
-  1. Overview ............................................. |agentfile-overview|
-  2. Buffer Syntax ........................................ |agentfile-syntax|
-  3. Commands & Keymaps ................................... |agentfile-commands|
-     UI & Status .............................................. |agentfile-ui|
-  4. Built-in Tools ....................................... |agentfile-tools|
-  5. Custom Tools ......................................... |agentfile-custom-tools|
-  6. Markers & Errors ...................................... |agentfile-markers|
-  7. Project Memory ....................................... |agentfile-memory|
-  8. Native Tool Calling & Trajectory ..... |agentfile-native-trajectory|
+    1. Commands ........................................ |agentfile-commands|
+    2. Chat file ....................................... |agentfile-chat|
+    3. Configuration ................................... |agentfile-config|
+    4. Tools ........................................... |agentfile-tools|
+    5. Approval, trust and retries ..................... |agentfile-safety|
+    6. Setup ........................................... |agentfile-setup|
 
 ==============================================================================
-1. OVERVIEW                                                *agentfile-overview*
+1. COMMANDS                                                 *agentfile-commands*
 
-agentfile.nvim is a single-buffer AI chat and agent execution plugin for
-Neovim >= 0.10. Everything lives inside a single file (*.agentfile):
-- YAML Frontmatter at the top (host, model, token, skills)
-- Chat history ([system], [me], [agent])
-- Inner monologue / reasoning ([think]) which is folded and stripped from future context
-- Symmetric tool calling (@tool_name(json_args)) and explicit results ([result])
+:Agentfile [file]                                                  *:Agentfile*
+    Toggle the chat side panel for [file] (default chat.agentfile). Hiding the
+    panel keeps unsaved changes. Keymap: <leader>at
 
-The chat buffer uses `filetype=markdown` so markdown renderers work normally.
-Agentfile attaches its marker syntax, folding, and buffer-local keymaps on top.
+:AgentfileAdd [diff [staged] | diag | files...]                   *:AgentfileAdd*
+    Add context to the chat:
+      no args         the current buffer (unsaved text included)
+      files / globs   each file, up to 20 files and 200 lines each
+      diff            git diff (unstaged); "diff staged" for the index
+      diag            LSP diagnostics
+      with a range    the selected lines as a fenced snippet
+    Keymaps: <leader>aa (normal: current file, visual: selection)
+
+:[range]AgentfileDo [task]                                        *:AgentfileDo*
+    Replace the lines in [range] (default: current line) with one model reply
+    to [task] (asked with vim.ui.input when omitted). Regular files only, not
+    chat buffers. The reply is text only: no tools run, no file is saved.
+    Config comes from the last chat's header (host, model, token) merged over
+    setup(); an untrusted host is confirmed first, as in the chat. The change is
+    one undo step. If the selected lines changed while waiting, the answer is
+    left in the unnamed register. One request per buffer; :AgentfileStop
+    cancels it.
+
+:AgentfileSearch [question]                                   *:AgentfileSearch*
+    Ask the model to find places in the project (asked with vim.ui.input when
+    [question] is omitted). Config and the trust prompt come from the last
+    chat's header, as for :AgentfileDo. The model may only call read_file,
+    list_files and search, and only on paths inside the working directory
+    (symlinks resolved; .env files never). Other tools are refused. At most 8
+    requests. Its final lines "path:line: note" that point at real lines fill
+    the quickfix list; if none are valid, the list is kept and the answer is
+    shown. One search at a time.
+
+:AgentfileStop                                                    *:AgentfileStop*
+    Cancel the running model request or command, the :AgentfileDo request in
+    the current buffer, and the :AgentfileSearch. Keymap: <leader>ax
 
 ==============================================================================
-2. BUFFER SYNTAX                                             *agentfile-syntax*
+2. CHAT FILE                                                    *agentfile-chat*
 
-Example buffer structure:
+A new chat is an empty [me] block. Type under [me] and save with :w to send.
+Blocks:
+
+    [system]      optional; replaces the default system prompt
+    [me]          your request
+    [think]       model reasoning; folded, never sent back
+    [agent]       model reply with @tool(...) calls
+    [result ...]  tool output (id=N status=ok|error|pending|rejected)
+    [error]       request failed; the next save retries it
+    [reset]       history above this line is not sent
+    [done]        written when the model calls @done
+    [context]     task notes you write by hand; never sent as history
+
+Model and server text never creates a block: a line such as [me] in a reply is
+shown escaped as \[me].
+
+Display: block markers are drawn with extmarks and conceal, never by changing the
+text. Headers show as "● You", "● Agent", "○ Thinking"; a tool call shows its
+complete command (newlines as ⏎). [think] and finished [result] blocks are folded
+by default; <Tab> on a header line toggles its fold (normal mode, this buffer).
+Pending results stay open. The latest context meter is shown at the right of the
+latest [me] line. The cursor line is always shown raw. Highlight groups
+AgentfileDot*, AgentfileToolName, AgentfileMuted and AgentfileSpinner link to
+theme groups and can be overridden. The busy spinner stops when the request ends.
+
+render-markdown.nvim draws over the same lines, so keep it off chat files with its
+setup option: ignore = function(buf) return vim.b[buf].agentfile_chat == true or
+vim.api.nvim_buf_get_name(buf):match("%.agentfile$") ~= nil end
+
+Task context: the last non-empty [context] block (capped at 4000 characters) is
+added to the end of each request, after any [reset] and max_turns trimming. It is
+not part of the history and editing it alone does not send. After a successful
+write_file or edit_file, a "files:" list in that block gets one line per path:
+
+    [context]
+    goal: rename the config key to timeout_ms
+    files:
+    - lua/config.lua (+3 -1, #2)
+
+A header at the top of the file (--- ... ---) sets configuration. It is
+optional; an empty header is the same as none.
+
+Retry: after a failed or cancelled model request, the next :w sends it again
+once. Other stops (step limit, rejected tool, declined host) need a new edit.
+
+==============================================================================
+3. CONFIGURATION                                              *agentfile-config*
+
+Precedence: built-in defaults, then setup({ defaults = ... }), then the file
+header. Nested tables merge key by key; a list replaces the earlier list.
+
+Built-in defaults:
+    host = "http://localhost:9931/v1"
+    model = "ggml-org/gemma-4-E2B-it-GGUF:Q8_0"
+    context_window = 32768
+    max_tokens = 2048
+    auto_run_tools = false
+    agent = { enabled = true, max_steps = 4, max_format_errors = 3 }
+
+Other keys: token (env:VAR allowed), skills (allowed tools), temperature,
+top_p, retries, retry_delay_ms, include_usage, thinking (enabled, concise,
+budget_tokens, keep_on_error), agent.wall_time_limit, agent.command_timeout.
+
+Example header that overrides only the model and the step budget:
 >
     ---
-    host: http://localhost:9931/v1
-    model: ggml-org/gemma-4-E2B-it-GGUF:Q8_0
-    token: env:OPENAI_API_KEY
-    context_window: 32768
-    max_tokens: 2048
-    skills: [read_file, run_command]
-    auto_run_tools: false
+    model: qwen3-coder:30b
     agent:
-      enabled: true
-      max_steps: 4
+      max_steps: 8
     ---
-
-    [system]
-    You are a helpful programming assistant.
-
-    [me](context 1234/32768)
-    Please run test suite:
-    @run_command({"command": "cargo test"})
 <
-OpenCode Go (OpenAI-compatible) needs a stable session header:
->
-    host: https://opencode.ai/inference/go/openai/v1
-    model: deepseek-v4.1-flash
-    token: env:OPENCODE_API_KEY
-    session: agentfile-cua-toi
-    context_window: 1000000
-<
-`session` is sent as `x-opencode-session`. The API key must be valid.
 
-The latest [me] line shows an estimated context size:
-  (context used/limit)
-`limit` comes from `context_window` (default 32768). `used` is a rough token
-estimate of the next payload. It is refreshed when the file is opened, when
-a prompt is sent, and after the agent replies. The suffix is UI-only and is
-never sent to the model.
+Custom system prompt: a [system] block with text replaces the built-in prompt.
+The tool list and working directory are still appended.
 
 ==============================================================================
-3. COMMANDS & KEYMAPS                                      *agentfile-commands*
+4. TOOLS                                                        *agentfile-tools*
 
-Commands:
-  :Agentfile [filename]   Open or create a .agentfile chat buffer with template
-  :AgentfileToggle        Toggle chat buffer in a vertical side split
-  :AgentfileNew [topic]   Create a new session in .agentfile/ directory
-  :AgentfileSessions      Fuzzy select and open an existing session
-  :AgentfileBranch [name] Fork history up to cursor into a new session
-  :AgentfileDiag          Ingest LSP diagnostics into chat context
-  :AgentfileGitDiff       Ingest git diff into chat context
-  :AgentfileUndo          Revert file modification performed by tool under cursor
-  :AgentfileDiff          View unified diff of file modification under cursor
-  :AgentfileSend          Force send current turn to AI
-  :AgentfileCancel        Cancel ongoing streaming request
-  :AgentfileSelection     Send visual selection to the chat buffer
-                         (optional: snippet | tool)
-  :AgentfileContext       Add current file, files, or globs as context
-  :AgentfileApprove       Approve pending tool call
-  :AgentfileReject [note] Reject pending tool call with optional feedback note
-  :AgentfileExport [path] Export transcript as JSON trajectory (default
-                         .agentfile/trajectory-<timestamp>.json)
-  :AgentfileMemory        Open (and create if needed) the project memory file
+    read_file    read a file, optional start_line/end_line
+    list_files   list a directory, optional recursive/max_depth
+    search       pattern: search contents (regex, glob filter); no pattern:
+                 list files matching glob
+    edit_file    replace a unique target (needs approval)
+    write_file   write a whole file (needs approval)
+    run_command  run a shell command (needs approval)
+    done         finish with a summary; must be the only call in its turn
 
-Buffer Local Keymaps:
-  <leader>oy             Approve pending tool call
-  <leader>on             Reject pending tool call
-  <leader>ou             Undo file modification of tool under cursor
-  <leader>oD             Show unified diff of file modification
-  <leader>ox             Cancel ongoing stream
-  <leader>os             Force send current turn
-
-Global Keymaps:
-  <leader>ot             Toggle Agentfile side-panel chat
-  <leader>od             Add LSP diagnostics to chat context
-  <leader>og             Add git diff to chat context
-  <leader>ob             Branch chat conversation from cursor
-  <leader>oc             Send visual selection to chat (visual mode)
-  <leader>of             Add current file as context (normal mode)
-  <leader>oF             Prompt for context files (normal mode)
-  <leader>oe             Export transcript as JSON trajectory
-  <leader>om             Open the project memory file
-
-Tool approval in the buffer ~
-Agent loop settings (per-chat frontmatter):
-  agent.enabled        Default true. False disables execution of model-issued
-                       tools; explicit tools in [me] still work.
-  agent.max_steps      Default 4. Positive integer; counts model requests per
-                       user prompt, including the initial response. Exhaustion
-                       produces [error]. A new [me] request resets the count.
-  agent.max_format_errors  Default 3. Consecutive invalid/truncated responses
-                       tolerated before stopping (0 = no limit). A response is
-                       "invalid" when it is empty or cut off by max_tokens.
-  agent.wall_time_limit    Default 0 (off). Seconds allowed for one user
-                       request before stopping.
-  agent.command_timeout   Default 120. Seconds allowed for one @run_command.
-                       Overridable per call with timeout_ms.
-Legacy max_iterations: N maps to N + 1 model requests unless agent.max_steps
-is set. max_turns limits history, independently of the loop budget.
-Each request includes the current step and budget. The final allowed request
-asks the model to summarize available evidence without more tools. If ignored,
-the hard step limit still stops the loop.
-Model-issued read_file calls cannot read the active chat transcript, avoiding
-recursive copies of history. Explicit user tool calls can still read it.
-Reading a directory returns an error suggesting the exact list_files call.
-
-When auto_run_tools is false, a dangerous tool opens a vim.ui.select prompt.
-Choose Allow to execute it and continue the batch. Choose Deny or dismiss
-the prompt to reject it and stop the batch. The chat records a pending
-[result] while waiting, then replaces it with the execution/rejection result.
-This uses Neovim's default UI or your installed vim.ui.select override.
-New tool outputs use a agentfile-result code fence with a delimiter longer
-than any backtick run in the output. Markers inside it are literal data,
-including [system], [me], [agent], [result] and [reset]. The parser removes
-the envelope for the model payload and preserves the tool's content.
-This survives saving/reopening; unframed legacy results remain supported.
-Legacy [ask] blocks still accept y/n followed by :w. <leader>oy and
-<leader>on remain available as shortcuts.
-
-RESPONSE RECOVERY ~
-Transient HTTP failures (429, 5xx, connection errors) are retried with
-exponential backoff; auth/404/bad-URL failures fail immediately. Configure
-with `retries` (default 2) and `retry_delay_ms` (default 1000).
-
-A truncated response (finish_reason=length) or an empty response is treated as
-invalid: the plugin asks the model to retry, up to agent.max_format_errors.
-A failed tool result forces a one-sentence root-cause step before retrying.
-
-The context meter on the latest [me] line shows real token usage when
-`include_usage: true` is set (the provider must support
-stream_options.include_usage; several GGUF servers do not), calibrated
-against the character/4 estimate, plus `step N/M` and elapsed seconds.
-
-@done marks the task complete explicitly: call it ALONE as the final step
-after verifying. It records a completion status instead of relying on "no
-tool call" (which is ambiguous).
-
-UI & STATUS ~
-                                                                    *agentfile-ui*
-The chat window shows a winbar with the agent state, step budget, context
-usage and model name. Context usage turns yellow at 70% and red at 90%.
-[think] and [result] folds render a one-line summary with a status icon
-(ok, error, pending, rejected) and the first content line.
-
-Disable the winbar with:
+Heredoc bodies carry multi-line content for write_file (content), edit_file
+(replacement) and run_command (command):
 >
-    require("agentfile").setup({ ui = { winbar = false } })
-<
-For a statusline component, use:
->
-    require("agentfile.ui").statusline()
-<
-It returns plain text such as "agentfile · generating · step 2/4 ·
-12.4k/32.8k (38%) · model".
-
-==============================================================================
-4. BUILT-IN TOOLS                                             *agentfile-tools*
-
-- @read_file({"path": "file", "start_line": 1, "end_line": 50})
-- @write_file({"path": "file", "content": "..."})
-- @edit_file({"path": "file", "target": "old", "replacement": "new",
-              "occurrence": 2, "replace_all": false})
-- @apply_patch({"path": "file"}) <<'EOF'
-    @@ -1,2 +1,3 @@
-    -old
-    +new
-  EOF
-- @run_command({"command": "...", "cwd": ".", "timeout_ms": 120000})
-- @list_files({"path": ".", "recursive": true, "max_depth": 2})
-- @grep({"pattern": "tool_calls", "path": "lua", "glob": "*.lua"})
-- @glob({"pattern": "**/*.lua", "path": "lua"})
-- @symbols({"path": "lua", "glob": "*.lua"})
-- @skeleton({"path": "lua/agentfile/ui.lua", "focus": "winbar"})
-- @done({"summary": "what changed and how it was verified"})
-
-@grep searches file contents recursively and @glob finds files by name. Prefer
-them over reading many files. The detector uses ripgrep when installed and a
-slower Lua fallback otherwise. @list_files is non-recursive by default; pass
-recursive=true for a bounded tree walk.
-
-@symbols lists top-level declarations to map a directory, and @skeleton
-returns a pruned view of a file (imports + signatures, plus the full body of
-one focused symbol). They are text heuristics over source, not a persistent
-index, so always @read_file the exact range before editing.
-
-@run_command runs in `cwd` (default: Neovim's working directory), accepts an
-`env` mapping and a `timeout_ms` override, and streams output to a small
-floating window for long commands. `:AgentfileCancel` kills the process.
-Set a default timeout per chat:
->
-    agent:
-      command_timeout: 120   # seconds
-<
-
-For multi-line code or scripts, pass the body as a heredoc so you never have
-to escape quotes or newlines inside a JSON string:
->
-    @write_file({"path": "src/main.go"}) <<'EOF'
+    @write_file({"path": "x.go"}) <<'EOF'
     package main
-    func main() { println("hi") }
     EOF
 <
-The body becomes `content` for @write_file, `replacement` for @edit_file, or
-`command` for @run_command. An unquoted delimiter (<<EOF) is also accepted.
 
-@apply_patch takes a unified diff (one or more `@@` hunks) as its heredoc body
-and applies it to the target file with small line-offset fuzz; prefer it over
-@edit_file for multi-site edits. Like the other mutating tools it records a
-snapshot so `:AgentfileUndo` can revert it.
+Custom tools: require("agentfile").register_tool(name, spec). The spec has
+description, parameters, is_dangerous and run(args, cb).
 
-The `scope` planner asks 1-2 clarifying questions for underspecified requests
-(or states a concrete scope) before any tool runs. Enable it per chat with
-`agent.planner: scope`.
-
-Tool output is truncated to ~30% of the context window (head + tail kept,
-with an elided-size note and a hint on how to read less). @run_command
-results always carry an explicit <returncode> so a failed command is not
-mistaken for a noisy success. @edit_file refuses an ambiguous target unless
-you pass `occurrence` (1-based) or `replace_all`.
-
-Read-only calls may be batched; at most ONE file-modifying or command call is
-allowed per turn.
+Hover a tool name with K to see its parameters.
 
 ==============================================================================
-5. CUSTOM TOOLS                                         *agentfile-custom-tools*
+5. APPROVAL, TRUST AND RETRIES                                 *agentfile-safety*
 
-Register custom Lua tools via:
->
-    require("agentfile").register_tool("git_diff", {
-      description = "Get current git diff",
-      parameters = {},
-      is_dangerous = false,
-      run = function(args, cb)
-        local out = vim.fn.system("git diff")
-        cb(true, out)
-      end
-    })
-<
+- Approval: with auto_run_tools false, a dangerous tool opens a Neovim prompt
+  with the full command. Only Allow runs it; Deny and dismissing reject it.
+  Reject with a reason sends the reason to the model.
+- Host: a header host: that differs from the setup() host asks before any
+  content is sent. Yes trusts that host for the session.
+- auto_run_tools: a header that sets true asks once per file per session. A
+  value set in setup() does not ask.
+- skills: model calls to tools outside the list are refused.
+
 ==============================================================================
-6. MARKERS & ERRORS                                         *agentfile-markers*
+6. SETUP                                                         *agentfile-setup*
 
-Default block markers:
-  [system]  [me]  [think]  [agent]  [result id=N status=...]
-  [ask] question (y/N):   [reset]  [error]  [done]
-
-Legacy markers (>>me, #me, [me]) are still accepted.
-
-Change the markers globally in your setup:
 >
     require("agentfile").setup({
-      markers = {
-        me     = "USER:",
-        agent  = "ASSISTANT:",
-        system = "SYSTEM:",
-        think  = "THOUGHTS:",
-        result = "<<result%s>>",  -- %s = attributes ( id=..., status=... )
-        ask    = "<<ask>> %s",    -- %s = question; must end with (y/N):
-        reset  = "RESET",
-        error  = "ERROR:",
-      },
+      defaults = { host = "http://localhost:11434/v1" },
+      ui = { winbar = false },
+      markers = { me = "USER:" },
     })
 <
 
-Request and connection failures are written directly into the buffer as an
-| [error] block, followed by a fresh [me] block so you can retry. The error
-block is never sent to the model.
+markers: any of system, me, think, agent, result, ask, reset, error, done, context.
+Result markers keep %s for the id/status attributes.
 
-==============================================================================
-7. PROJECT MEMORY                                         *agentfile-memory*
-
-Project memory stores distilled, verified lessons in a file (default
-`.agentfile/memory.md`) and injects them into the system prompt. It never
-stores raw [think] blocks: replayed reasoning makes small models defend the
-mistake instead of fixing it, and it burns context.
-
-Enable per-chat:
->
-    memory:
-      enabled: true
-      path: .agentfile/memory.md
-      max_chars: 1200
-      require_approval: true
-      remember_rejections: true
-      remember_repeated_failures: true
-<
-
-Two signals produce a lesson (both require approval by default):
-  - a human rejection with a reason (`:AgentfileReject <reason>`), which is
-    already validated by the person steering the agent;
-  - a tool failing twice with the same normalized cause in one session.
-
-Lessons are deduplicated, length-limited, and capped by max_chars (oldest
-lines drop first). The file is plain markdown: edit it with
-`:AgentfileMemory` or by hand.
-
-==============================================================================
-8. NATIVE TOOL CALLING & TRAJECTORY                *agentfile-native-trajectory*
-
-Set `tool_mode: native` to use the provider's native tool_calls interface
-instead of parsing `@tool(...)` text. Native calls are rendered back into the
-transcript so the buffer remains the single source of truth. Text parsing is
-the fallback when the model returns no native calls.
-
-`:AgentfileExport [path]` writes the exact message list (with run metadata:
-model, agent config, token usage, step count, exit_status) as JSON for
-debugging, replay, evaluation and fine-tuning.
+ui.winbar = false turns off the built-in winbar. The status text is available
+from require("agentfile.ui").statusline() for a statusline.
 
 vim:tw=78:ts=8:ft=help:norl:

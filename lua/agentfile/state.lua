@@ -27,29 +27,22 @@ function M.reset(bufnr)
     active_job = nil,
     active_command = nil,
     active_progress = nil,
-    flush_timer = nil,
     writer = nil,
     pending_tool = nil,
     cancelled = false,
     tool_counter = 0,
-    iteration_count = 0,
     agent_steps = 0,
     -- Response quality / telemetry
     format_errors = 0,
     last_format_error = nil,
-    last_finish_reason = nil,
     usage = nil,
-    total_prompt_tokens = 0,
-    total_completion_tokens = 0,
     chars_per_token = nil,
     payload_chars = 0,
-    model_calls = 0,
     turn_started_at = nil,
     exit_status = nil,
     submission = nil,
-    -- Memory: avoid proposing the same lesson twice per buffer
-    failure_counts = {},
-    memory_offered = {},
+    -- Set after a failed or cancelled model request: the next save resends once.
+    retry_pending = false,
   }
   return buffers[bufnr]
 end
@@ -79,6 +72,8 @@ function M.transition(bufnr, new_status)
   local allowed = VALID_TRANSITIONS[current]
   if allowed and allowed[new_status] then
     state.status = new_status
+    -- Display only: starts or stops the busy spinner.
+    require("agentfile.render").on_status(bufnr)
     return true
   end
 
@@ -101,10 +96,17 @@ function M.should_trigger_send(bufnr, lines)
   end
 
   local _, end_fm = parser.parse_frontmatter(lines)
-  local blocks = parser.parse_blocks(lines, end_fm + 1)
+  -- [context] blocks never decide whether a send happens.
+  local blocks = parser.without_context(parser.parse_blocks(lines, end_fm + 1))
 
   if #blocks == 0 then
     return false, "no_blocks"
+  end
+
+  -- A retry after a failed or cancelled request resends the same history, even
+  -- though nothing changed; the last blocks are then [error] or an empty [me].
+  if state.retry_pending then
+    return true, nil
   end
 
   -- Clean up empty trailing [me] blocks if any
@@ -136,7 +138,7 @@ end
 function M.record_sent(bufnr, lines)
   local state = M.get(bufnr)
   local _, end_fm = parser.parse_frontmatter(lines)
-  local blocks = parser.parse_blocks(lines, end_fm + 1)
+  local blocks = parser.without_context(parser.parse_blocks(lines, end_fm + 1))
   local canonical = serializer.serialize_messages(blocks)
   state.last_sent_hash = serializer.compute_turn_hash(canonical)
 end

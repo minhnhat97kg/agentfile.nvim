@@ -225,23 +225,6 @@ t.run("Tool batch policy allows one mutating call", function()
   t.assert_eq(ok2, false, "@done must be alone")
 end)
 
-t.run("Native schemas hide aliases and expose parameters", function()
-  local schemas = tools.schemas()
-  local names = {}
-  for _, s in ipairs(schemas) do names[s["function"].name] = true end
-  t.assert_true(names["read_file"] ~= nil, "read_file exposed")
-  t.assert_true(names["view_image"] == nil, "alias hidden")
-  t.assert_true(names["done"] ~= nil, "done exposed")
-
-  local read = nil
-  for _, s in ipairs(schemas) do
-    if s["function"].name == "read_file" then read = s["function"] end
-  end
-  t.assert_true(read ~= nil, "read_file schema found")
-  t.assert_true(read.parameters.required[1] == "path", "path is required")
-  t.assert_eq(read.parameters.properties.path.type, "string", "path is a string")
-end)
-
 t.run("Heredoc body writes a file end to end", function()
   local parser = require("agentfile.parser")
   local text = table.concat({

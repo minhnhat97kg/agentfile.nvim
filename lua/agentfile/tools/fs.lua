@@ -1,5 +1,6 @@
 -- lua/agentfile/tools/fs.lua
 local truncate = require("agentfile.tools.truncate")
+local confine = require("agentfile.tools.confine")
 
 local M = {}
 
@@ -7,6 +8,10 @@ function M.read_file(args, cb, context)
   local path = args.path
   if not path or path == "" then
     return cb(false, "Error: 'path' argument is required for read_file")
+  end
+  if context and context.confine then
+    local why = confine.refuse_path(path, context.confine)
+    if why then return cb(false, "Error: " .. why) end
   end
 
   local uv = vim.uv or vim.loop
@@ -84,11 +89,6 @@ function M.write_file(args, cb, context)
     return cb(false, "Error: 'path' argument is required for write_file")
   end
 
-  local snapshot = require("agentfile.snapshot")
-  if context and context.id then
-    snapshot.record_before(context.id, path)
-  end
-
   local file = io.open(path, "w")
   if not file then
     return cb(false, "Error: could not write to file " .. path)
@@ -96,10 +96,6 @@ function M.write_file(args, cb, context)
 
   file:write(content)
   file:close()
-
-  if context and context.id then
-    snapshot.record_after(context.id, path)
-  end
 
   cb(true, "Successfully wrote " .. tostring(#content) .. " bytes to " .. path)
 end
@@ -110,11 +106,6 @@ function M.edit_file(args, cb, context)
   local replacement = args.replacement
   if not path or not target or not replacement then
     return cb(false, "Error: 'path', 'target', and 'replacement' are required for edit_file")
-  end
-
-  local snapshot = require("agentfile.snapshot")
-  if context and context.id then
-    snapshot.record_before(context.id, path)
   end
 
   local file = io.open(path, "r")
@@ -181,10 +172,6 @@ function M.edit_file(args, cb, context)
   out_file:write(new_content)
   out_file:close()
 
-  if context and context.id then
-    snapshot.record_after(context.id, path)
-  end
-
   cb(true, "Successfully edited " .. path)
 end
 
@@ -192,6 +179,10 @@ function M.list_files(args, cb, context)
   local dir = args.path or "."
   if type(dir) ~= "string" or dir == "" then
     return cb(false, "Error: 'path' must be a non-empty directory path")
+  end
+  if context and context.confine then
+    local why = confine.refuse_path(dir, context.confine)
+    if why then return cb(false, "Error: " .. why) end
   end
   dir = vim.fs.normalize(vim.fn.expand(dir))
   if vim.fn.isdirectory(dir) == 0 then
@@ -245,6 +236,9 @@ function M.list_files(args, cb, context)
     end
   end
 
+  if context and context.confine then
+    entries = vim.tbl_filter(function(e) return confine.allowed(e.path, context.confine) end, entries)
+  end
   table.sort(entries, function(a, b) return a.path < b.path end)
   local truncated = false
   if #entries > max_entries then

@@ -15,9 +15,10 @@ local DEFAULTS = {
   reset  = "[reset]",
   error  = "[error]",
   done   = "[done]",
+  context = "[context]",
 }
 
-local ORDER = { "system", "me", "think", "agent", "result", "ask", "reset", "error", "done" }
+local ORDER = { "system", "me", "think", "agent", "result", "ask", "reset", "error", "done", "context" }
 
 local current = {}
 
@@ -43,7 +44,7 @@ local function template_pattern(tpl)
 end
 
 --- Apply custom markers. Unknown keys are ignored.
----@param opts? table # e.g. { me = ">>me", result = ">>result%s" }
+---@param opts? table # e.g. { result = "<result%s>" }
 ---@return table # snapshot of the active markers
 function M.setup(opts)
   if opts then
@@ -110,8 +111,6 @@ function M.format(kind, attrs)
 end
 
 --- Detect which block kind a line starts, using the active markers.
---- Legacy aliases (`>>me`, `#me`, `[me]`) are always accepted so old buffers
---- keep working after changing the default marker style.
 ---@param line string|nil
 ---@return string|nil kind, string|nil attributes
 function M.kind_of(line)
@@ -135,19 +134,19 @@ function M.kind_of(line)
       return kind, extra
     end
   end
-
-  local name, extra = line:match("^>>([a-z_]+)(.-)%s*$")
-  if not name then
-    name, extra = line:match("^#([a-z_]+)(.-)%s*$")
-  end
-  if not name then
-    name, extra = line:match("^%[([a-z_]+)(.-)%]%s*$")
-  end
-
-  if name and DEFAULTS[name] ~= nil then
-    return name, extra
-  end
   return nil
+end
+
+--- Make one line of model or server text literal: a line that would start a
+--- block gets a leading backslash, so it can never create a block. Plugin
+--- written markers are never passed through here.
+---@param line string
+---@return string
+function M.escape_line(line)
+  if M.kind_of(line) ~= nil then
+    return "\\" .. line
+  end
+  return line
 end
 
 --- Parse `id=...` and `status=...` attributes from a result marker.
@@ -160,25 +159,6 @@ function M.parse_result_attrs(extra)
   local id = extra:match("id=(%d+)")
   local status = extra:match("status=([%w_]+)")
   return id and tonumber(id) or nil, status
-end
-
---- Build a Vim regex for syntax highlighting a marker.
----@param kind string
----@return string|nil
-function M.vim_pattern(kind)
-  local tpl = current[kind]
-  if not tpl then
-    return nil
-  end
-
-  -- Highlight the fixed part of the marker; attributes are not part of it.
-  local fixed = tpl:gsub("%%s.*$", ""):gsub("%%s", "")
-  local escaped = fixed:gsub("\\", "\\\\"):gsub("/", "\\/")
-
-  if fixed:match("[%w_]$") then
-    return "^\\V" .. escaped .. "\\m\\>"
-  end
-  return "^\\V" .. escaped
 end
 
 return M

@@ -1,5 +1,6 @@
 -- lua/agentfile/serializer.lua
 local markers = require("agentfile.markers")
+local context_block = require("agentfile.context_block")
 
 local M = {}
 
@@ -43,7 +44,7 @@ end
 ---@param blocks table[]
 ---@param tools_prompt? string
 ---@param max_turns? number # optional sliding window limit of recent turns
----@param opts? table # { keep_think_on_error = boolean }
+---@param opts? table # { keep_think_on_error = boolean, task_text = string|nil }
 ---@return table[] # list of { role = string, content = string }
 function M.serialize_messages(blocks, tools_prompt, max_turns, opts)
   opts = opts or {}
@@ -112,8 +113,24 @@ function M.serialize_messages(blocks, tools_prompt, max_turns, opts)
     conversation_messages = trimmed
   end
 
-  -- Combine system messages and append tools prompt if provided
+  -- The last [context] note goes at the end of the payload, never into history
+  -- and never into the turn hash (which is built without this option).
+  if opts.task_text and opts.task_text ~= "" then
+    local text = context_block.HEADING .. "\n" .. opts.task_text
+    local last = conversation_messages[#conversation_messages]
+    if last and last.role == "user" then
+      last.content = last.content .. "\n\n" .. text
+    else
+      table.insert(conversation_messages, { role = "user", content = text })
+    end
+  end
+
+  -- [system] blocks with content replace the built-in prompt; the tools prompt
+  -- and environment info are appended in both cases.
   local combined_system = table.concat(system_messages, "\n\n")
+  if combined_system == "" then
+    combined_system = require("agentfile.config").DEFAULT_SYSTEM
+  end
   if tools_prompt and tools_prompt ~= "" then
     if combined_system ~= "" then
       combined_system = combined_system .. "\n\n" .. tools_prompt

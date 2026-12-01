@@ -26,11 +26,11 @@ t.run("Default markers", function()
   )
 end)
 
-t.run("Legacy markers are still accepted", function()
-  t.assert_eq(markers.kind_of(">>me"), "me", "detects legacy >>me")
-  t.assert_eq(markers.kind_of(">>agent"), "agent", "detects legacy >>agent")
-  t.assert_eq(markers.kind_of("#think"), "think", "detects legacy #think")
-  t.assert_eq(markers.kind_of("[result id=1 status=pending]"), "result", "detects legacy result")
+t.run("Legacy aliases are gone", function()
+  t.assert_eq(markers.kind_of(">>me"), nil, "no >>me alias")
+  t.assert_eq(markers.kind_of(">>agent"), nil, "no >>agent alias")
+  t.assert_eq(markers.kind_of("#think"), nil, "no #think alias")
+  t.assert_eq(markers.kind_of("[result id=1 status=pending]"), "result", "result attributes still parsed")
 end)
 
 t.run("Ask marker", function()
@@ -60,7 +60,8 @@ t.run("Ask marker", function()
   t.assert_eq(blocks[1].content, '@write_file({"path": "a.txt"})', "ask body stored")
 
   local messages = serializer.serialize_messages(blocks)
-  t.assert_eq(#messages, 0, "ask block is never sent to the model")
+  t.assert_eq(#messages, 1, "ask block is never sent to the model")
+  t.assert_eq(messages[1].role, "system", "only the default system prompt is sent")
 end)
 
 t.run("Context size suffix", function()
@@ -115,7 +116,7 @@ t.run("Custom markers", function()
   )
 
   -- Old buffers keep working after switching styles.
-  t.assert_eq(markers.kind_of("[me]"), "me", "legacy [me] still accepted")
+  t.assert_eq(markers.kind_of("[me]"), nil, "[me] is not an alias once markers are customized")
 
   local blocks = parser.parse_blocks({
     "SYSTEM:",
