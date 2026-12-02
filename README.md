@@ -59,6 +59,10 @@ and `search`, and only for paths inside the working directory (symlinks resolved
 files excluded). Other tools are refused. It stops after 8 requests. Its final lines
 (`path:line: note`) that point at real lines become the quickfix list; otherwise the list is kept.
 
+Type `@` in a message to complete a project file name. `@path/to/file` attaches that file's text
+(first 8000 characters, up to 5 files per message) to the request; the chat buffer keeps only the
+name. Only existing files inside the working directory; `.env` files are never attached.
+
 Tool approval uses the Neovim prompt, not commands. Choose Allow, Deny, or Reject with a reason.
 
 ## Chat file

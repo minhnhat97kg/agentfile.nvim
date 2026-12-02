@@ -76,7 +76,7 @@ function M.serialize_messages(blocks, tools_prompt, max_turns, opts)
       if block.role == "user" then
         table.insert(conversation_messages, {
           role = "user",
-          content = block.content
+          content = opts.expand_files and require("agentfile.file_ref").expand(block.content) or block.content
         })
       elseif block.role == "agent" then
         local content = block.content

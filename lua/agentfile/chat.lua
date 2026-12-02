@@ -37,6 +37,7 @@ local function attach_agentfile_buffer(bufnr, skip_meter)
 
   -- Safe to call repeatedly: decorations and window options are re-applied.
   require("agentfile.ui").setup_buffer(bufnr)
+  require("agentfile.file_ref").attach(bufnr)
 
   if not skip_meter then
     budget.update_context_marker(bufnr)

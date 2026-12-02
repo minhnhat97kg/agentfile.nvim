@@ -118,6 +118,7 @@ function M.update_context_marker(bufnr)
   local messages = serializer.serialize_messages(blocks, tools_prompt, config.max_turns, {
     keep_think_on_error = keep_think_on_error(config),
     task_text = context_block.task_text(blocks),
+    expand_files = true,
   })
   local used = estimate_context_tokens(messages, buf_state.chars_per_token)
   local limit = tonumber(config.context_window) or require("agentfile.config").BUILTIN.context_window

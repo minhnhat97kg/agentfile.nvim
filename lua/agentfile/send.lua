@@ -246,6 +246,7 @@ function M.send(bufnr)
     messages = serializer.serialize_messages(blocks, tools_prompt, max_turns, {
       keep_think_on_error = keep_think_on_error(config),
       task_text = context_block.task_text(all_blocks),
+      expand_files = true,
     })
 
     -- Augment the system prompt (step budget, thinking controls, recovery nudges).
