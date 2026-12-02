@@ -193,3 +193,16 @@ t.run("Markers inside a heredoc body stay literal", function()
   t.assert_eq(#calls, 1, "heredoc call extracted from block")
   t.assert_eq(calls[1].args.content, "[system]\nthis is not a marker", "body preserved verbatim")
 end)
+
+t.run("A heredoc call missing its closing paren is still a call", function()
+  local text = table.concat({
+    "@edit_file({\"path\": \"Makefile\", \"target\": \"a\\n\\tb\"} <<'EOF'",
+    "new text",
+    "EOF",
+  }, "\n")
+  local calls = parser.extract_tool_calls(text, { allow_fenced = true })
+  t.assert_eq(#calls, 1, "call extracted")
+  t.assert_eq(calls[1].name, "edit_file", "tool name")
+  t.assert_eq(calls[1].args.path, "Makefile", "path decoded")
+  t.assert_eq(calls[1].args.target, "a\n\tb", "target decoded")
+end)

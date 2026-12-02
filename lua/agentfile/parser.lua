@@ -301,6 +301,11 @@ local function parse_heredoc_tool(line)
   if args_part == "" or args_part == "()" then
     return { name = name, args = {}, delim = delim }
   end
+  -- Small models often drop the closing paren before `<<'EOF'`; the heredoc
+  -- marker already ends the call, so add it back.
+  if args_part:sub(1, 1) == "(" and args_part:sub(-1) ~= ")" then
+    args_part = args_part .. ")"
+  end
 
   local call = parse_tool_line("@" .. name .. args_part)
   if not call then
