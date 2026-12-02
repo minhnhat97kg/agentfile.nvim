@@ -59,9 +59,18 @@ function M.text(text, opts)
   local head = math.floor(keep * head_ratio)
   local tail = keep - head
 
+  -- Never cut inside a UTF-8 character: back the head off, skip the tail's
+  -- continuation bytes.
+  while head > 0 and text:byte(head + 1) and text:byte(head + 1) >= 0x80 and text:byte(head + 1) < 0xC0 do
+    head = head - 1
+  end
+  local tail_start = #text - tail + 1
+  while tail > 0 and text:byte(tail_start) and text:byte(tail_start) >= 0x80 and text:byte(tail_start) < 0xC0 do
+    tail_start = tail_start + 1
+  end
   local parts = { text:sub(1, head), marker }
-  if tail > 0 then
-    parts[#parts + 1] = text:sub(#text - tail + 1)
+  if tail_start <= #text then
+    parts[#parts + 1] = text:sub(tail_start)
   end
   if opts.hint and opts.hint ~= "" then
     parts[#parts + 1] = "Hint: " .. opts.hint

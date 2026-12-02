@@ -33,3 +33,11 @@ t.run("Hint is appended after truncation", function()
   })
   t.assert_true(out:find("Hint: Read a smaller range.", 1, true) ~= nil, "actionable hint present")
 end)
+
+t.run("Truncate never cuts inside a UTF-8 character", function()
+  local text = string.rep("é", 400)
+  for max = 90, 99 do
+    local out = truncate.text(text, { max_chars = max, head_ratio = 0.5 })
+    t.assert_true(not out:gsub("é", ""):find("[\128-\255]"), "only whole characters at " .. max)
+  end
+end)

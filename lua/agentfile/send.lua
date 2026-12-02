@@ -458,7 +458,7 @@ function M.cancel(bufnr)
   end
 
   if buf_state.active_command then
-    pcall(function() buf_state.active_command:kill(9) end)
+    pcall(function() require("agentfile.tools.shell").kill_tree(buf_state.active_command.pid, 9) end)
     buf_state.active_command = nil
   end
 

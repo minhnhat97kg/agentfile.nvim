@@ -51,6 +51,18 @@ end
 --- The observation always carries the exit code and keeps stderr separate from
 --- stdout. Without an explicit return code a small model cannot tell a failed
 --- command from a noisy successful one.
+--- Kill a process and all its descendants (vim.system only kills the shell,
+--- so a child such as `sleep` or a dev server would live on).
+---@param pid number
+---@param sig number
+function M.kill_tree(pid, sig)
+  local kids = vim.fn.systemlist({ "pgrep", "-P", tostring(pid) })
+  for _, kid in ipairs(vim.v.shell_error == 0 and kids or {}) do
+    if tonumber(kid) then M.kill_tree(tonumber(kid), sig) end
+  end
+  pcall(vim.uv.kill, pid, sig)
+end
+
 function M.run_command(args, cb, context)
   local command = args.command
   if type(command) ~= "string" or command == "" then
@@ -77,6 +89,8 @@ function M.run_command(args, cb, context)
   local stderr_chunks = {}
   local finished = false
   local handle = nil
+  local timer = nil
+  local timed_out_flag = false
 
   local function on_chunk(stream, data)
     if not data or data == "" then
@@ -96,7 +110,9 @@ function M.run_command(args, cb, context)
     local out = table.concat(stdout_chunks):gsub("%s+$", "")
     local err = table.concat(stderr_chunks):gsub("%s+$", "")
     local code = tonumber(res.code) or -1
-    local timed_out = code == 124
+    if timed_out_flag then code = 124 end
+    if timer then timer:stop(); timer:close(); timer = nil end
+    local timed_out = timed_out_flag
     local signal = tonumber(res.signal) or 0
 
     if context and context.buf_state and context.buf_state.active_command == handle then
@@ -139,7 +155,6 @@ function M.run_command(args, cb, context)
   local opts = {
     text = true,
     cwd = cwd,
-    timeout = timeout_ms,
     stdin = stdin,
     stdout = function(_, data)
       on_chunk("stdout", data)
@@ -157,6 +172,16 @@ function M.run_command(args, cb, context)
   end)
   if not start_ok then
     return cb(false, "Error: could not start command: " .. tostring(start_result))
+  end
+
+  if not finished and handle then
+    timer = vim.uv.new_timer()
+    timer:start(timeout_ms, 0, vim.schedule_wrap(function()
+      if finished then return end
+      timed_out_flag = true
+      M.kill_tree(handle.pid, 15)
+      vim.defer_fn(function() if not finished then M.kill_tree(handle.pid, 9) end end, 2000)
+    end))
   end
 
   -- If the process finished synchronously, do not leave a dead handle behind.
