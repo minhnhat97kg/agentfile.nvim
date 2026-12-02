@@ -79,6 +79,18 @@ function M.setup(opts)
     project_search.command(args)
   end, { nargs = "*" })
 
+  -- :AgentfileHistory picks a chat file (*.agentfile) below the working directory.
+  vim.api.nvim_create_user_command("AgentfileHistory", function()
+    local files = vim.fn.glob("**/*.agentfile", false, true)
+    table.sort(files, function(a, b) return vim.fn.getftime(a) > vim.fn.getftime(b) end)
+    if #files == 0 then
+      return vim.notify("[agentfile] No .agentfile chats found here.", vim.log.levels.INFO)
+    end
+    vim.ui.select(files, { prompt = "Agentfile chat" }, function(choice)
+      if choice then api.toggle(choice) end
+    end)
+  end, {})
+
   -- :AgentfileUndo restores the files the agent changed since your last message.
   vim.api.nvim_create_user_command("AgentfileUndo", function()
     require("agentfile.undo").run(vim.api.nvim_get_current_buf())

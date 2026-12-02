@@ -323,6 +323,20 @@ function M.setup_buffer(bufnr)
   local opts = { buffer = bufnr, silent = true, noremap = true }
   vim.keymap.set("n", "K", function() M.hover_tool(bufnr) end, vim.tbl_extend("force", opts, { desc = "Show tool hover doc" }))
 
+  -- ]] and [[ jump to the next / previous block marker.
+  local function jump(dir)
+    local markers = require("agentfile.markers")
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local cur = vim.api.nvim_win_get_cursor(0)[1]
+    for i = cur + dir, dir > 0 and #lines or 1, dir do
+      if markers.kind_of(lines[i]) then
+        return vim.api.nvim_win_set_cursor(0, { i, 0 })
+      end
+    end
+  end
+  vim.keymap.set("n", "]]", function() jump(1) end, vim.tbl_extend("force", opts, { desc = "Next chat block" }))
+  vim.keymap.set("n", "[[", function() jump(-1) end, vim.tbl_extend("force", opts, { desc = "Previous chat block" }))
+
   -- Blocks, folds and window options (conceal, folds) live in agentfile.render.
   require("agentfile.render").attach(bufnr)
 end

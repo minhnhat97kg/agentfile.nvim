@@ -18,6 +18,7 @@ t.run("Only Agentfile, AgentfileAdd and AgentfileStop remain", function()
   t.assert_true(cmds.AgentfileAdd ~= nil, ":AgentfileAdd exists")
   t.assert_true(cmds.AgentfileStop ~= nil, ":AgentfileStop exists")
   t.assert_true(cmds.AgentfileUndo ~= nil, ":AgentfileUndo exists")
+  t.assert_true(cmds.AgentfileHistory ~= nil, ":AgentfileHistory exists")
   for _, name in ipairs(REMOVED_COMMANDS) do
     t.assert_true(cmds[name] == nil, name .. " is removed")
   end

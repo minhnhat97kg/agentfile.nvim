@@ -43,6 +43,7 @@ in visual mode and run `:AgentfileAdd`.
 | `:[range]AgentfileDo [task]` | none | Send the lines to the chat as a turn; its final answer replaces them (no save) |
 | `:AgentfileSearch [question]` | none | Let the model search the project; its hits go to the quickfix list |
 | `:AgentfileStop` | `<leader>ax` | Cancel the running request or command |
+| `:AgentfileHistory` | | Pick a `*.agentfile` chat below the working directory (newest first) |
 | `:AgentfileUndo` | | Restore the files the agent wrote or edited since your last message (a file you changed since is left alone) |
 
 `:AgentfileDo` works on the selected lines (or the current line) of a regular file, up to 200 lines.
@@ -58,6 +59,8 @@ unnamed register instead. The chat keeps the exchange, so later turns still have
 and `search`, and only for paths inside the working directory (symlinks resolved, `.env`
 files excluded). Other tools are refused. It stops after 8 requests. Its final lines
 (`path:line: note`) that point at real lines become the quickfix list; otherwise the list is kept.
+
+In a chat buffer, `]]` and `[[` jump to the next and previous block.
 
 Type `@` in a message to complete a project file name. `@path/to/file` attaches that file's text
 (first 8000 characters, up to 5 files per message) to the request; the chat buffer keeps only the
