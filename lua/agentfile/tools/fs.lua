@@ -172,9 +172,12 @@ end
 
 function M.write_file(args, cb, context)
   local path = args.path
-  local content = args.content or ""
+  local content = args.content
   if not path or path == "" then
     return cb(false, "Error: 'path' argument is required for write_file")
+  end
+  if type(content) ~= "string" then
+    return cb(false, "Error: 'content' is required for write_file (use \"\" to empty the file on purpose)")
   end
 
   local via_buffer = write_content(path, content)

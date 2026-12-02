@@ -324,10 +324,13 @@ function M.stream_chat(config, messages, callbacks)
       "-w", "\n%{http_code}",
     }
 
+    -- Headers go to curl on stdin (-K -), so the token never shows in `ps`.
+    local cfg = {}
     for _, header in ipairs(M.build_headers(config)) do
-      table.insert(cmd, "-H")
-      table.insert(cmd, header)
+      cfg[#cfg + 1] = 'header = "' .. header:gsub("[\\\"]", "\\%0"):gsub("\n", " ") .. '"'
     end
+    table.insert(cmd, "-K")
+    table.insert(cmd, "-")
 
     table.insert(cmd, "-d")
     table.insert(cmd, body_json)
@@ -354,6 +357,7 @@ function M.stream_chat(config, messages, callbacks)
     end
 
     job.current = system_fn(cmd, {
+      stdin = table.concat(cfg, "\n") .. "\n",
       stdout = function(err, data)
         if data then
           arm_idle()
