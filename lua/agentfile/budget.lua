@@ -19,7 +19,7 @@ local function build_tools_prompt(config)
     "Working directory: %s. Relative paths resolve from it.",
     vim.fn.getcwd()
   )
-  env = env .. "\nUse paths exactly as returned by list_files or search; [directory] entries need list_files, not read_file."
+  env = env .. "\nUse paths exactly as returned by search."
     .. "\nDo not read the active chat file (it is already in context). Wait for tool results before the next step; do not repeat a successful read."
 
   local parts = { env }

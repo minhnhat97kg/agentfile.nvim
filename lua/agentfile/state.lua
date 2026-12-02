@@ -40,7 +40,6 @@ function M.reset(bufnr)
     payload_chars = 0,
     turn_started_at = nil,
     exit_status = nil,
-    submission = nil,
     -- Set after a failed or cancelled model request: the next save resends once.
     retry_pending = false,
   }

@@ -66,13 +66,13 @@ local function execute_tool_with_progress(bufnr, call, cb, context)
 end
 
 --- Whether the chat's `skills` list allows a tool. An empty or missing list
---- allows everything; `done` is always allowed so the loop can finish.
+--- allows everything. Names the plugin no longer has are simply never matched.
 ---@param config table
 ---@param name string
 ---@return boolean
 local function skill_enabled(config, name)
   local skills = config.skills
-  if type(skills) ~= "table" or next(skills) == nil or name == "done" then
+  if type(skills) ~= "table" or next(skills) == nil then
     return true
   end
   for _, skill in ipairs(skills) do
@@ -124,12 +124,13 @@ function M.request_approval(bufnr, call, tool_id, config, resume)
   end)
 end
 
---- Run a single tool call: explicit @done, approval gate, or execution.
---- Calls cb("continue" | "done" | "stop") to tell the executor how to proceed.
+--- Run a single tool call: approval gate, skill gate, or execution.
+--- Calls cb("continue") when the batch may go on. A dangerous call waiting for
+--- approval, or a dismissed prompt, never calls cb, so the batch stops there.
 ---@param bufnr number
 ---@param config table
 ---@param call table
----@param cb function # receives "continue" | "done" | "stop"
+---@param cb function # receives "continue"
 local function run_one_tool(bufnr, config, call, cb)
   local buf_state = state.get(bufnr)
   local tool_spec = tools.get(call.name)
@@ -138,28 +139,6 @@ local function run_one_tool(bufnr, config, call, cb)
 
   buf_state.tool_counter = buf_state.tool_counter + 1
   local tool_id = buf_state.tool_counter
-
-  -- Explicit completion. Without it, "no tool call" is ambiguous: the model may
-  -- have finished, or it may have forgotten the tool syntax.
-  if call.name == "done" then
-    local summary = tostring(call.args.summary or ""):gsub("[\r\n]+", " ")
-    summary = summary:gsub("%s+$", "")
-    buf_state.exit_status = "submitted"
-    buf_state.submission = summary
-
-    buf_state.suppress_save_hook = true
-    append_text_block(bufnr, markers.format("result", { id = tool_id, status = "ok" }),
-      table.concat(tool_result.lines(summary ~= "" and summary or "Task marked complete."), "\n"))
-    append_text_block(bufnr, markers.format("done"),
-      transcript.literal_text(summary ~= "" and summary or "Task complete."))
-    ensure_me_block(bufnr)
-    buf_state.suppress_save_hook = false
-
-    state.transition(bufnr, "idle")
-    budget.update_context_marker(bufnr)
-    cb("done")
-    return
-  end
 
   -- Model-issued calls outside the chat's skills are refused, never prompted.
   local function record_result(ok, result)

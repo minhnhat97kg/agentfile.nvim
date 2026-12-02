@@ -178,13 +178,13 @@ t.run("Context meter is written to the latest [me] line", function()
   t.assert_eq(me.content, "hello", "context suffix is not part of the message")
 end)
 
-t.run("@done ends the loop explicitly", function()
+t.run("a plain answer with no tool call ends the loop", function()
   local client = require("agentfile.client")
   local stream = client.stream_chat
   local requests = 0
   client.stream_chat = function(_, _, callbacks)
     requests = requests + 1
-    callbacks.on_agent_chunk('@done({"summary":"fixed"})')
+    callbacks.on_agent_chunk("Fixed it.")
     callbacks.on_complete({ finish_reason = "stop" })
   end
 
@@ -196,15 +196,13 @@ t.run("@done ends the loop explicitly", function()
     })
     agentfile.send(buf)
     t.assert_true(vim.wait(1000, function()
-      return message_text(buf):find("[done]", 1, true) ~= nil
-    end), "done block written")
+      return state.get(buf).exit_status ~= nil
+    end), "turn ended")
 
-    t.assert_eq(requests, 1, "no second model request after @done")
-    t.assert_eq(state.get(buf).exit_status, "submitted", "exit status recorded")
-    local text = message_text(buf)
-    t.assert_true(text:find("%[result id=1 status=ok%]") ~= nil, "completion result written")
-    t.assert_true(text:find("[done]", 1, true) ~= nil, "done block present")
-    t.assert_true(text:find("step 1/4", 1, true) ~= nil, "context meter shows the step")
+    t.assert_eq(requests, 1, "no second model request after a plain answer")
+    t.assert_eq(state.get(buf).exit_status, "completed", "exit status recorded")
+    t.assert_true(message_text(buf):find("Fixed it.", 1, true) ~= nil, "answer written to the chat")
+    t.assert_true(message_text(buf):find("step 1/4", 1, true) ~= nil, "context meter shows the step")
   end)
   client.stream_chat = stream
   if not ok then error(err) end

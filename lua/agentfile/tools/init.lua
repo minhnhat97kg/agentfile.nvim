@@ -39,19 +39,12 @@ end
 ---@return boolean ok, string|nil error
 function M.validate_batch(calls)
   local dangerous = {}
-  local has_done = false
   for _, call in ipairs(calls or {}) do
-    if call.name == "done" then
-      has_done = true
-    end
     if M.is_dangerous(call.name) then
       dangerous[#dangerous + 1] = call.name
     end
   end
 
-  if has_done and #calls > 1 then
-    return false, "@done must be the only tool call in its turn."
-  end
   if #dangerous > 1 then
     return false, string.format(
       "Only one file-modifying or command tool is allowed per turn; got %d (%s). "
@@ -113,7 +106,7 @@ TOOL CALLING RULES:
    @write_file({"path": "src/main.go"}) <<'EOF'
    package main
    EOF
-6. Answer questions in plain text. Call @done({"summary": "..."}) alone, only after you changed files or ran commands.]]
+6. Answer questions in plain text. When the work is finished, reply with a short summary and no tool call.]]
 end
 
 --- Execute a tool by name
@@ -158,19 +151,6 @@ M.register("edit_file", {
   run = fs.edit_file
 })
 
-M.register("list_files", {
-  description = "List directory entries with paths ready to use in read_file/list_files; use recursive=true to walk a small tree",
-  parameters = {
-    path = "string (optional, defaults to .)",
-    recursive = "boolean (optional, default false)",
-    max_depth = "number (optional, default 3)",
-    max_entries = "number (optional, default 500)",
-  },
-  example = '@list_files({"path": ".", "recursive": true, "max_depth": 2})',
-  is_dangerous = false,
-  run = fs.list_files
-})
-
 M.register("search", {
   description = "Search file contents with a regex (pattern), or list files by glob when pattern is omitted. Results are path:line: text",
   parameters = {
@@ -196,17 +176,6 @@ M.register("run_command", {
   example = '@run_command({"command": "cargo test"})',
   is_dangerous = true,
   run = shell.run_command
-})
-
-M.register("done", {
-  description = "Mark the work complete, alone, after you changed files or ran commands. Never use it to answer a question",
-  parameters = { summary = "string (optional, what changed and how it was verified)" },
-  example = '@done({"summary": "Fixed the parser and ran the test suite."})',
-  is_dangerous = false,
-  run = function(args, cb)
-    local summary = tostring(args.summary or "")
-    cb(true, summary ~= "" and summary or "Task marked complete.")
-  end
 })
 
 return M

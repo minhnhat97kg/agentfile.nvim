@@ -121,11 +121,11 @@ t.run("Ordinary fences close only on a matching backtick count", function()
     "```",
     '@run_command({"command": "ignored"})',
     "````",
-    '@list_files({"path": "."})',
+    '@search({"path": "."})',
   }, "\n")
   local calls = parser.extract_tool_calls(text, { allow_fenced = true })
   t.assert_eq(#calls, 1, "only the call after the four-backtick fence")
-  t.assert_eq(calls[1].name, "list_files", "outside call kept, fenced call dropped")
+  t.assert_eq(calls[1].name, "search", "outside call kept, fenced call dropped")
 end)
 
 t.run("Untrusted host is confirmed before anything is sent", function()

@@ -40,12 +40,12 @@ t.run("Tool Call Extraction ignores prose and inline code", function()
     '@run_command({"command": "ignored"})',
     "```",
     "",
-    '   @list_files({"path": "."})',
+    '   @search({"path": "."})',
   }, "\n")
 
   local calls = parser.extract_tool_calls(text)
   t.assert_eq(#calls, 1, "only the standalone line is treated as an action")
-  t.assert_eq(calls[1].name, "list_files", "standalone tool name")
+  t.assert_eq(calls[1].name, "search", "standalone tool name")
   t.assert_eq(calls[1].args.path, ".", "standalone tool args")
 end)
 
@@ -53,7 +53,7 @@ t.run("Agent fenced tool calls", function()
   local text = table.concat({
     "I will list the project:",
     "```plaintext",
-    '@list_files({"path": "."})',
+    '@search({"path": "."})',
     "```",
   }, "\n")
 
@@ -63,7 +63,7 @@ t.run("Agent fenced tool calls", function()
   -- Agent output: a fence containing only a tool call is an action.
   local calls = parser.extract_tool_calls(text, { allow_fenced = true })
   t.assert_eq(#calls, 1, "agent fenced call is detected")
-  t.assert_eq(calls[1].name, "list_files", "fenced tool name")
+  t.assert_eq(calls[1].name, "search", "fenced tool name")
 
   local mixed = table.concat({
     "```text",
@@ -209,13 +209,13 @@ end)
 
 t.run("A ')' inside a quoted argument does not end the call", function()
   local text = table.concat({
-    '@done({"summary": "Updated help (includes list) and it\'s fine."})',
+    '@run_command({"command": "echo \'Updated help (includes list) and it\'s fine.\'"})',
     '@read_file({"path": "a (1).txt"})',
     '@read_file("b (2).txt")',
   }, "\n")
   local calls = parser.extract_tool_calls(text, { allow_fenced = true })
   t.assert_eq(#calls, 3, "all three calls parsed")
-  t.assert_eq(calls[1].args.summary, "Updated help (includes list) and it's fine.", "summary kept whole")
+  t.assert_eq(calls[1].args.command, "echo 'Updated help (includes list) and it's fine.'", "argument kept whole")
   t.assert_eq(calls[2].args.path, "a (1).txt", "json path with parens")
   t.assert_eq(calls[3].args.path, "b (2).txt", "single string with parens")
 end)

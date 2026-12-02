@@ -41,8 +41,8 @@ CONTENTS                                                    *agentfile-contents*
 :AgentfileSearch [question]                                   *:AgentfileSearch*
     Ask the model to find places in the project (asked with vim.ui.input when
     [question] is omitted). Config and the trust prompt come from the last
-    chat's header, as for :AgentfileDo. The model may only call read_file,
-    list_files and search, and only on paths inside the working directory
+    chat's header, as for :AgentfileDo. The model may only call read_file
+    and search, and only on paths inside the working directory
     (symlinks resolved; .env files never). Other tools are refused. At most 8
     requests. Its final lines "path:line: note" that point at real lines fill
     the quickfix list; if none are valid, the list is kept and the answer is
@@ -65,7 +65,7 @@ Blocks:
     [result ...]  tool output (id=N status=ok|error|pending|rejected)
     [error]       request failed; the next save retries it
     [reset]       history above this line is not sent
-    [done]        written when the model calls @done
+    [done]        older chats only; new turns end with a plain answer
     [context]     task notes you write by hand; never sent as history
 
 Model and server text never creates a block: a line such as [me] in a reply is
@@ -134,13 +134,13 @@ The tool list and working directory are still appended.
 4. TOOLS                                                        *agentfile-tools*
 
     read_file    read a file, optional start_line/end_line
-    list_files   list a directory, optional recursive/max_depth
     search       pattern: search contents (regex, glob filter); no pattern:
                  list files matching glob
     edit_file    replace a unique target (needs approval)
     write_file   write a whole file (needs approval)
     run_command  run a shell command (needs approval)
-    done         finish with a summary; must be the only call in its turn
+
+A turn with no tool call is the final answer and ends the turn.
 
 Heredoc bodies carry multi-line content for write_file (content), edit_file
 (replacement) and run_command (command):

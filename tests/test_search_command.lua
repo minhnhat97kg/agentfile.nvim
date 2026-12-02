@@ -192,7 +192,7 @@ t.run("bullets, numbering, backticks and a code fence are tolerated", function()
   end)
 end)
 
-t.run("only read_file, list_files and search run; other and custom tools are refused", function()
+t.run("only read_file and search run; other and custom tools are refused", function()
   sandbox({}, function()
     local ran = false
     tools.register("probe_tool", { description = "x", parameters = {}, is_dangerous = false,
@@ -202,7 +202,7 @@ t.run("only read_file, list_files and search run; other and custom tools are ref
       run = function(_, cb) ran = true; cb(true, "override ran") end })
     local ok, err = pcall(function()
       project_search.start("q")
-      reply(calls[1], '@write_file({"path": "written.txt", "content": "x"})\n@probe_tool({})\n@read_file({"path": "lua/a.lua"})')
+      reply(calls[1], '@write_file({"path": "written.txt", "content": "x"})\n@probe_tool({})\n@list_files({"path": "lua"})\n@read_file({"path": "lua/a.lua"})')
       t.assert_eq(#calls, 2, "loop continues after refusals")
       local text = last_content(calls[2])
       t.assert_true(text:find("not available", 1, true) ~= nil, "refusals are reported to the model")
@@ -232,10 +232,10 @@ for _, rg in ipairs({ true, false }) do
           { "read_file", { path = ".ENV" } },
           { "search", { glob = ".ENV*" } },
           { "read_file", { path = "$HOME/.env" } },
-          { "list_files", { path = "/tmp" } },
-          { "list_files", { path = ".." } },
-          { "list_files", { path = "linkdir" } },
-          { "list_files", { path = "$HOME" } },
+          { "search", { glob = "*", path = "/tmp" } },
+          { "search", { glob = "*", path = ".." } },
+          { "search", { glob = "*", path = "linkdir" } },
+          { "search", { glob = "*", path = "$HOME" } },
           { "search", { pattern = "x", path = "/etc" } },
           { "search", { pattern = "x", path = ".." } },
           { "search", { pattern = "x", path = "linkdir" } },
@@ -252,7 +252,7 @@ for _, rg in ipairs({ true, false }) do
           t.assert_true(not text:find("SECRETTOKEN", 1, true), mode .. ": no secret in refusal")
         end
 
-        local ok_l, listing = attempt("list_files", { path = "." , recursive = true, max_depth = 3 })
+        local ok_l, listing = attempt("search", { glob = "**/*", path = "." })
         t.assert_true(ok_l, mode .. ": recursive listing of the project works")
         t.assert_true(not listing:find("linkdir", 1, true) and not listing:find("link.txt", 1, true),
           mode .. ": links to outside are not listed")
@@ -278,7 +278,7 @@ t.run("the model gets a limited number of requests, then the last one is answer-
     project_search.start("loop")
     for i = 1, 8 do
       t.assert_eq(#calls, i, "request " .. i .. " sent")
-      reply(calls[i], '@list_files({"path": "lua"})')
+      reply(calls[i], '@search({"path": "lua"})')
     end
     t.assert_eq(#calls, 8, "no ninth request")
     t.assert_true(last_content(calls[8]):find("last request", 1, true) ~= nil, "last request asks for an answer only")

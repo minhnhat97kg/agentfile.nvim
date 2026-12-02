@@ -31,7 +31,7 @@ t.run("sequential runs calls in order and stops on a non-continue decision", fun
   local finished = false
   loop.run_sequential({ { name = "a" }, { name = "b" }, { name = "c" } }, function(call, cb)
     seen[#seen + 1] = call.name
-    cb(call.name == "b" and "done" or "continue")
+    cb(call.name == "b" and "stop" or "continue")
   end, function()
     finished = true
   end)

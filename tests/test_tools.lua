@@ -60,7 +60,7 @@ t.run("Shell Tool: run_command", function()
   t.assert_true(res_text:find("hello from shell") ~= nil, "run_command stdout matches")
 end)
 
-t.run("Directory listings provide reusable paths without changing cwd", function()
+t.run("Directory listings via search provide reusable paths without changing cwd", function()
   local root = vim.fn.tempname()
   local cwd = vim.fn.getcwd()
   vim.fn.mkdir(root .. "/settings", "p")
@@ -70,30 +70,30 @@ t.run("Directory listings provide reusable paths without changing cwd", function
   vim.fn.mkdir(root .. "/empty", "p")
   local ok, err = pcall(function()
     vim.api.nvim_set_current_dir(root)
-    tools.execute("list_files", { path = "settings" }, function(success, text)
+    tools.execute("search", { path = "settings" }, function(success, text)
       t.assert_true(success, "lists nested directory")
-      t.assert_true(text:find("[file] settings/settings.go", 1, true) ~= nil, "file path includes directory")
-      t.assert_true(text:find("[file] settings/.hidden", 1, true) ~= nil, "hidden entries included")
+      t.assert_true(text:find("settings/settings.go", 1, true) ~= nil, "file path includes directory")
+      t.assert_true(text:find(".hidden", 1, true) == nil, "hidden entries skipped")
       t.assert_eq(vim.fn.getcwd(), root, "listing leaves working directory unchanged")
       local path
       for _, line in ipairs(vim.split(text, "\n")) do
-        local candidate = line:match("^%[file%] (.+)$")
-        if candidate and candidate:match("settings%.go$") then path = candidate end
+        local candidate = line:match("(settings/settings%.go)%s*$")
+        if candidate then path = candidate end
       end
       tools.execute("read_file", { path = path }, function(read_ok, content)
         t.assert_true(read_ok, "listed path can be passed directly to read_file")
         t.assert_eq(content, "package settings", "reads correct file")
       end)
     end)
-    tools.execute("list_files", { path = root .. "/settings" }, function(success, text)
+    tools.execute("search", { path = root .. "/settings" }, function(success, text)
       t.assert_true(success, "absolute directory supported")
-      t.assert_true(text:find("[file] " .. root .. "/settings/settings.go", 1, true) ~= nil, "absolute paths preserved")
+      t.assert_true(text:find("settings.go", 1, true) ~= nil, "absolute listing finds the file")
     end)
-    tools.execute("list_files", { path = "empty" }, function(success, text)
+    tools.execute("search", { path = "empty" }, function(success, text)
       t.assert_true(success, "empty directory succeeds")
-      t.assert_true(text:find("(empty directory)", 1, true) ~= nil, "empty listing is explicit")
+      t.assert_true(text:find("(no matches)", 1, true) ~= nil, "empty listing is explicit")
     end)
-    tools.execute("list_files", { path = "missing" }, function(success, text)
+    tools.execute("search", { path = "missing" }, function(success, text)
       t.assert_eq(success, false, "missing directory is an error")
       t.assert_true(text:find("missing", 1, true) ~= nil, "error names requested path")
     end)
@@ -104,7 +104,7 @@ t.run("Directory listings provide reusable paths without changing cwd", function
     tools.execute("read_file", { path = "settings" }, function(success, text)
       t.assert_eq(success, false, "read_file rejects directories before reading")
       t.assert_true(text:find("is a directory", 1, true) ~= nil, "directory error is explicit")
-      t.assert_true(text:find('@list_files({"path":"settings"})', 1, true) ~= nil, "directory error suggests the exact next call")
+      t.assert_true(text:find('@search({"path":"settings"})', 1, true) ~= nil, "directory error suggests the exact next call")
       t.assert_true(text:find("Execution error", 1, true) == nil, "no internal Lua stack location leaks")
     end)
     tools.execute("read_file", { path = "./settings/../settings/settings.go" }, function(success, text)
@@ -213,7 +213,7 @@ t.run("Shell results carry an explicit return code", function()
 end)
 
 t.run("Tool batch policy allows one mutating call", function()
-  t.assert_eq(tools.validate_batch({ { name = "read_file" }, { name = "list_files" } }), true,
+  t.assert_eq(tools.validate_batch({ { name = "read_file" }, { name = "search" } }), true,
     "read-only batches are fine")
   t.assert_eq(tools.validate_batch({ { name = "read_file" }, { name = "write_file" } }), true,
     "one write is fine")
@@ -221,8 +221,25 @@ t.run("Tool batch policy allows one mutating call", function()
   t.assert_eq(ok, false, "two writes are rejected")
   t.assert_true(err:find("Only one file-modifying", 1, true) ~= nil, "explains the rule")
 
-  local ok2 = tools.validate_batch({ { name = "done" }, { name = "read_file" } })
-  t.assert_eq(ok2, false, "@done must be alone")
+end)
+
+t.run("Old skills lists naming removed tools are ignored, not an error", function()
+  local prompt = tools.get_schema_prompt({ "read_file", "done", "list_files" })
+  t.assert_true(prompt:find("@read_file:", 1, true) ~= nil, "known skill still listed")
+  t.assert_true(prompt:find("@done", 1, true) == nil and prompt:find("@list_files", 1, true) == nil,
+    "unknown skill names add nothing")
+end)
+
+t.run("Removed tools are unknown and report a clear error", function()
+  for _, name in ipairs({ "done", "list_files" }) do
+    local done, ok, text = false, nil, nil
+    tools.execute(name, {}, function(success, result)
+      done, ok, text = true, success, result
+    end)
+    vim.wait(1000, function() return done end, 20)
+    t.assert_eq(ok, false, "@" .. name .. " is not a tool any more")
+    t.assert_eq(text, "Error: Unknown tool @" .. name, "@" .. name .. " error names the tool")
+  end
 end)
 
 t.run("Heredoc body writes a file end to end", function()

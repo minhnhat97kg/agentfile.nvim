@@ -344,17 +344,6 @@ t.run("reaching agent.max_steps ends the Do without applying", function()
   end)
 end)
 
-t.run("a turn that ends with @done ends the Do without applying", function()
-  sandbox({}, function()
-    local buf = new_file({ "keep" })
-    vim.cmd("1AgentfileDo task")
-    reply(calls[1], '@done({"summary": "nothing to change"})')
-    t.assert_true(has_note("@done"), "the Do ends without an answer")
-    t.assert_eq(get(buf), { "keep" }, "unchanged")
-    t.assert_eq(do_task.is_running(buf), false, "slot freed")
-  end)
-end)
-
 t.run("a chat buffer is refused", function()
   sandbox({}, function()
     local path = dir .. "/refused.agentfile"

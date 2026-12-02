@@ -23,7 +23,7 @@ M.DEFAULT_SYSTEM = table.concat({
   "You can read files, search, edit or write files and run shell commands with the tools below.",
   "",
   "Rules:",
-  "1. Find files with @search or @list_files and read them with @read_file. Never guess file contents.",
+  "1. Find files with @search and read them with @read_file. Never guess file contents.",
   "2. For questions and explanations only read; do not edit files or run programs unless asked.",
   "3. Make the smallest change. Use @edit_file for a unique target and @write_file for a full rewrite.",
   "4. After a change, verify it with a test, lint or build command and look at the result.",

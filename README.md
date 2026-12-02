@@ -53,8 +53,8 @@ it), and the file is not saved. A failed request, a `:AgentfileStop`, a cut-off 
 ends without an answer changes nothing. If the lines changed while waiting, the answer goes to the
 unnamed register instead. The chat keeps the exchange, so later turns still have that context.
 
-`:AgentfileSearch` runs without a chat buffer and only reads: the model may call `read_file`,
-`list_files` and `search`, and only for paths inside the working directory (symlinks resolved, `.env`
+`:AgentfileSearch` runs without a chat buffer and only reads: the model may call `read_file`
+and `search`, and only for paths inside the working directory (symlinks resolved, `.env`
 files excluded). Other tools are refused. It stops after 8 requests. Its final lines
 (`path:line: note`) that point at real lines become the quickfix list; otherwise the list is kept.
 
@@ -175,12 +175,10 @@ You are a Go reviewer. Be brief.
 | Tool | Approval | Purpose |
 |---|---|---|
 | `read_file` | no | Read a file, optionally a line range |
-| `list_files` | no | List a directory (optionally recursive) |
 | `search` | no | With `pattern`: search file contents (regex, `glob` filter). Without: list files matching `glob` |
 | `edit_file` | yes | Replace a unique `target` with `replacement` |
 | `write_file` | yes | Write a whole file |
 | `run_command` | yes | Run a shell command; returns exit code, stderr and stdout |
-| `done` | no | Mark the task complete with a summary; must be the only call in its turn |
 
 Dangerous tools (`edit_file`, `write_file`, `run_command`) are limited to one per turn.
 Multi-line content goes in a heredoc body:

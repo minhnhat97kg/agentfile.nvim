@@ -299,7 +299,7 @@ local function parse_tool_line(line)
       -- 2. Try single string literal: "something" or 'something'
       local single_str = args_str:match('^["\'](.*)["\']$')
       if single_str then
-        if name == "read_file" or name == "list_files" then
+        if name == "read_file" then
           args = { path = single_str }
         elseif name == "run_command" then
           args = { command = single_str }

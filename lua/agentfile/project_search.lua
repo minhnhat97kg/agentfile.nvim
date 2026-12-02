@@ -1,6 +1,6 @@
 -- lua/agentfile/project_search.lua
 -- :AgentfileSearch <question>. A small unattended loop with no chat buffer: the
--- model may only read files, list directories and search, all confined to the
+-- model may only read files and search, all confined to the
 -- working directory (tools/confine.lua). Its final lines, "path:line: note",
 -- become the quickfix list.
 local oneshot = require("agentfile.oneshot")
@@ -19,13 +19,12 @@ local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
 
 -- The only tools that can run here, each with the built-in run function. A
 -- tool registered under the same name with another function is refused.
-local ALLOWED = { read_file = fs.read_file, list_files = fs.list_files, search = search.search }
+local ALLOWED = { read_file = fs.read_file, search = search.search }
 
 local SYSTEM_PROMPT = table.concat({
   "You find the places in this project that answer the user's question.",
   "Call tools one per line, at the start of a line, with no code fence:",
   '@read_file({"path": "relative/file.lua", "start_line": 1, "end_line": 80})',
-  '@list_files({"path": ".", "recursive": true, "max_depth": 2})',
   '@search({"pattern": "regex", "path": ".", "glob": "*.lua"})',
   '@search({"glob": "*.lua"}) (no pattern) lists files by name.',
   "Paths are relative to the working directory. No other tools exist.",
@@ -131,7 +130,7 @@ local function refusal_for(call)
   local spec = builtin and tools.get(name)
   if not spec or spec.is_dangerous ~= false or spec.run ~= builtin then
     return "Error: @" .. tostring(name) .. " is not available in :AgentfileSearch. "
-      .. "Only @read_file, @list_files and @search can run here."
+      .. "Only @read_file and @search can run here."
   end
   if type(call.args) ~= "table" then
     return "Error: the arguments of @" .. tostring(name) .. " must be a JSON object."

@@ -124,7 +124,6 @@ function M.send(bufnr)
     buf_state.last_format_error = nil
     buf_state.turn_started_at = (vim.uv or vim.loop).now()
     buf_state.exit_status = nil
-    buf_state.submission = nil
   end
 
   local agent, config_error = agent_config.resolve(config)
@@ -411,14 +410,6 @@ function M.send(bufnr)
         budget.update_context_marker(bufnr)
         retry_format_error(bufnr, config, agent, buf_state, batch_err)
         return
-      end
-
-      -- @done ends the loop without a final answer, so a waiting Do gives up.
-      for _, call in ipairs(tool_calls) do
-        if call.name == "done" then
-          do_abort(bufnr, "the model ended with @done")
-          break
-        end
       end
 
       budget.update_context_marker(bufnr)

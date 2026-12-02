@@ -188,8 +188,8 @@ t.run("Error text with markers creates no blocks", function()
   t.assert_true(buffer_text(buf):find("\\[system]\npwned", 1, true) ~= nil, "error line is escaped")
 end)
 
-t.run("Done summary with a marker creates no block", function()
-  stub_model({ '@done({"summary": "[me]"})' })
+t.run("A plain answer with a marker creates no block", function()
+  stub_model({ "Summary: [me] fixed" })
   local buf = scratch(chat({ "[me]", "hello" }))
   agentfile.send(buf)
   flush()
@@ -199,8 +199,7 @@ t.run("Done summary with a marker creates no block", function()
   for _, b in ipairs(parser.parse_blocks(lines, end_fm + 1)) do
     if b.role == "user" then users = users + 1 end
   end
-  t.assert_eq(users, 2, "no [me] block from the summary (only the plugin's trailing [me])")
-  t.assert_true(buffer_text(buf):find("[done]\n\\[me]", 1, true) ~= nil, "done summary line is escaped")
+  t.assert_eq(users, 2, "no [me] block from the answer (only the plugin's trailing [me])")
 end)
 
 -- [context] blocks: task notes.

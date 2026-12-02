@@ -63,7 +63,7 @@ function M.prompt_augment(ctx)
 end
 
 --- Run tool calls one at a time in the given order. A decision other than
---- "continue" ("done" / "stop") ends the batch without calling finish.
+--- "continue" ("stop") ends the batch without calling finish.
 ---@param calls table[]
 ---@param run_one fun(call: table, cb: fun(decision: string))
 ---@param finish fun()

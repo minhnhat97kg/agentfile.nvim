@@ -126,7 +126,7 @@ function M.status_parts(bufnr)
   -- A finished turn keeps a meaningful status instead of immediately
   -- collapsing back to the less informative "ready".
   if status == "idle" then
-    if buf_state.exit_status == "submitted" or buf_state.exit_status == "completed" then
+    if buf_state.exit_status == "completed" then
       spec = { text = "done", icon = "✓", hl = "AgentfileWinbarDone" }
     elseif buf_state.exit_status == "cancelled" then
       spec = { text = "cancelled", icon = "⊘", hl = "AgentfileWinbarMuted" }
