@@ -237,6 +237,31 @@ function M.parse_blocks(lines, start_from)
   return blocks
 end
 
+--- Index of the ")" that closes the call whose "(" is at `open`, skipping
+--- quoted text so a ")" inside a string argument does not end the call.
+---@param line string
+---@param open number
+---@return number|nil
+local function closing_paren(line, open)
+  local quote, i = nil, open + 1
+  while i <= #line do
+    local c = line:sub(i, i)
+    if quote then
+      if c == "\\" then
+        i = i + 1
+      elseif c == quote then
+        quote = nil
+      end
+    elseif c == '"' or c == "'" then
+      quote = c
+    elseif c == ")" then
+      return i
+    end
+    i = i + 1
+  end
+  return nil
+end
+
 --- Parse a single tool-call line (must start the line).
 --- Supports JSON, single string, and key=value forms.
 ---@param line string
@@ -245,9 +270,22 @@ local function parse_tool_line(line)
   -- A tool call is only executed when it is the first token on a line.
   -- Mentions inside prose, lists or inline code (e.g. `@read_file(...)`)
   -- are documentation, not actions.
-  local raw_call, name, args_str = line:match("^%s*(@([a-z][a-z0-9_]*)%s*%((.-)%))")
-  if not raw_call then
+  local lead, name, open = line:match("^(%s*)@([a-z][a-z0-9_]*)%s*()%(")
+  if not name then
     return nil
+  end
+  local raw_call, args_str
+  local close = closing_paren(line, open)
+  if close then
+    raw_call = line:sub(#lead + 1, close)
+    args_str = line:sub(open + 1, close - 1)
+  else
+    -- Unbalanced quotes: fall back to the first ")" on the line.
+    local rc, _, as = line:match("^%s*(@([a-z][a-z0-9_]*)%s*%((.-)%))")
+    if not rc then
+      return nil
+    end
+    raw_call, args_str = rc, as
   end
 
   local args = {}

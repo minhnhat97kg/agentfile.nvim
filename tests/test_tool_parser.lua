@@ -206,3 +206,16 @@ t.run("A heredoc call missing its closing paren is still a call", function()
   t.assert_eq(calls[1].args.path, "Makefile", "path decoded")
   t.assert_eq(calls[1].args.target, "a\n\tb", "target decoded")
 end)
+
+t.run("A ')' inside a quoted argument does not end the call", function()
+  local text = table.concat({
+    '@done({"summary": "Updated help (includes list) and it\'s fine."})',
+    '@read_file({"path": "a (1).txt"})',
+    '@read_file("b (2).txt")',
+  }, "\n")
+  local calls = parser.extract_tool_calls(text, { allow_fenced = true })
+  t.assert_eq(#calls, 3, "all three calls parsed")
+  t.assert_eq(calls[1].args.summary, "Updated help (includes list) and it's fine.", "summary kept whole")
+  t.assert_eq(calls[2].args.path, "a (1).txt", "json path with parens")
+  t.assert_eq(calls[3].args.path, "b (2).txt", "single string with parens")
+end)
