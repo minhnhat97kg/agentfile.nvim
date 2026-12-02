@@ -20,8 +20,9 @@ local FRAMES = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 local CHAT_FILETYPES = {
   agentfile = true, ["agentfile.md"] = true, ["agentfile.markdown"] = true, ["markdown.agentfile"] = true,
 }
-local INSTRUCTION = "Reply with only the new text for these lines: no explanation, no code fence, "
-  .. "no line numbers. You may read files with tools first."
+local INSTRUCTION = "For this request only: reply with just the new text for these lines (no explanation, "
+  .. "no code fence, no line numbers). You may read files with tools first. "
+  .. "Later messages are normal chat; answer them in plain text."
 
 vim.api.nvim_set_hl(0, PENDING_HL, { default = true, link = "DiffChange" })
 

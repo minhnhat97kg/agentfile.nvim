@@ -117,7 +117,7 @@ t.run("the selection goes to the chat as one turn: task, file, lines, envelope, 
     t.assert_true(chat_text:find("File: `" .. shown .. "` (lines 2-2)", 1, true) ~= nil, "file and lines named")
     local envelope = table.concat(tool_result.context_lines({ "two" }, lang), "\n")
     t.assert_true(chat_text:find(envelope, 1, true) ~= nil, "selection in the literal context envelope")
-    t.assert_true(chat_text:find("Reply with only the new text for these lines", 1, true) ~= nil,
+    t.assert_true(chat_text:find("For this request only: reply with just the new text", 1, true) ~= nil,
       "reply instruction is the last line")
     t.assert_eq(get(buf), { "one", "two", "three" }, "the lines stay in the file as the placeholder")
     t.assert_eq(vim.bo[buf].modified, false, "the file is not modified while waiting")
