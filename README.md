@@ -143,7 +143,7 @@ agent:
   max_format_errors: 3    # stop after N malformed replies (0 = no limit)
 ```
 
-Other keys: `token` (API key, e.g. `env:OPENAI_API_KEY`), `skills` (list of allowed tools),
+Other keys: `project_rules` (default true: the working directory's `AGENTS.md`, else `CLAUDE.md`, first 4000 characters, is added to the system prompt; `false` turns it off), `token` (API key, e.g. `env:OPENAI_API_KEY`), `skills` (list of allowed tools),
 `temperature`, `top_p`, `max_tokens`, `retries`, `retry_delay_ms`, `include_usage`,
 `thinking` (`enabled`, `concise`, `budget_tokens`, `keep_on_error`), and
 `agent.wall_time_limit`, `agent.stream_idle_limit` (kill a model stream silent for N
