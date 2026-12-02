@@ -3,6 +3,11 @@ local BUILTIN = require("agentfile.config").BUILTIN
 
 local M = {}
 
+--- A model stream silent for longer than this (seconds) is killed.
+--- 0 disables the watchdog. Covers the gap --connect-timeout leaves open:
+--- a server that accepts the connection then stalls.
+M.DEFAULT_STREAM_IDLE_LIMIT = 90
+
 --- Create a new stream parser object to handle SSE lines and think/agent split
 function M.new_stream_parser()
   local self = {
@@ -243,7 +248,7 @@ function M.stream_chat(config, messages, callbacks)
   local max_attempts = 1 + (tonumber(config.retries) or 2)
   local base_delay = tonumber(config.retry_delay_ms) or 1000
 
-  local job = { cancelled = false, current = nil, timer = nil }
+  local job = { cancelled = false, finished = false, current = nil, timer = nil, idle_timer = nil }
 
   local function stop_timer()
     if job.timer then
@@ -256,9 +261,48 @@ function M.stream_chat(config, messages, callbacks)
   end
 
   local function finish_error(message)
-    if job.cancelled then return end
+    if job.cancelled or job.finished then return end
+    job.finished = true
     if callbacks.on_error then
       callbacks.on_error(message)
+    end
+  end
+
+  -- Idle watchdog: the stream has started, so a stalled server must not block
+  -- the buffer forever. Any received chunk re-arms the limit.
+  local idle_limit_s = tonumber(config.stream_idle_limit)
+  if idle_limit_s == nil and type(config.agent) == "table" then
+    idle_limit_s = tonumber(config.agent.stream_idle_limit)
+  end
+  idle_limit_s = idle_limit_s or M.DEFAULT_STREAM_IDLE_LIMIT
+  local idle_limit_ms = math.floor(idle_limit_s * 1000)
+
+  local function stop_idle()
+    if job.idle_timer then
+      pcall(function()
+        job.idle_timer:stop()
+        job.idle_timer:close()
+      end)
+      job.idle_timer = nil
+    end
+  end
+
+  local function arm_idle()
+    if idle_limit_ms <= 0 then return end
+    if not job.idle_timer then
+      job.idle_timer = (vim.uv or vim.loop).new_timer()
+      job.idle_timer:start(idle_limit_ms, 0, vim.schedule_wrap(function()
+        if job.cancelled or job.finished then return end
+        stop_idle()
+        job.cancelled = true
+        if job.current then pcall(job.current.kill, job.current, 9) end
+        finish_error(string.format(
+          "model stream stalled: no data for %ds from %s",
+          idle_limit_s, host
+        ))
+      end))
+    else
+      job.idle_timer:restart(idle_limit_ms)
     end
   end
 
@@ -288,7 +332,8 @@ function M.stream_chat(config, messages, callbacks)
     table.insert(cmd, body_json)
 
     local function retry_or_fail(reason)
-      if job.cancelled then return end
+      if job.cancelled or job.finished then return end
+      stop_idle()
       if attempt < max_attempts then
         local delay = math.min(base_delay * (2 ^ (attempt - 1)), 8000)
         if callbacks.on_retry then
@@ -310,6 +355,7 @@ function M.stream_chat(config, messages, callbacks)
     job.current = system_fn(cmd, {
       stdout = function(err, data)
         if data then
+          arm_idle()
           vim.schedule(function()
             if job.cancelled then return end
             parser_state:feed(data, callbacks)
@@ -323,10 +369,12 @@ function M.stream_chat(config, messages, callbacks)
       end,
     }, function(res)
       vim.schedule(function()
+        stop_idle()
         if job.cancelled then return end
 
         -- The server already told us what went wrong; on_error was called.
         if parser_state.failed then
+          job.finished = true
           return
         end
 
@@ -351,6 +399,7 @@ function M.stream_chat(config, messages, callbacks)
             finish_error(msg)
           end
         else
+          job.finished = true
           if callbacks.on_complete then
             callbacks.on_complete({
               finish_reason = parser_state.finish_reason,
@@ -361,6 +410,7 @@ function M.stream_chat(config, messages, callbacks)
         end
       end)
     end)
+    arm_idle()
   end
 
   run(1)
@@ -368,6 +418,7 @@ function M.stream_chat(config, messages, callbacks)
   return {
     kill = function(_, _)
       job.cancelled = true
+      stop_idle()
       stop_timer()
       if job.current then
         pcall(job.current.kill, job.current, 9)

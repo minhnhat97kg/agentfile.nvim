@@ -30,6 +30,16 @@ t.run("Nested agent config and validation", function()
   t.assert_eq(config.resolve({ agent = { wall_time_limit = 30 } }).wall_time_limit, 30,
     "wall time limit accepted")
   t.assert_eq(config.resolve({ retries = 0 }).retries, 0, "retries can be disabled")
+
+  t.assert_eq(config.resolve({}).stream_idle_limit, 90, "idle limit defaults to 90s")
+  t.assert_eq(config.resolve({ stream_idle_limit = 30 }).stream_idle_limit, 30,
+    "root idle limit accepted")
+  t.assert_eq(config.resolve({ agent = { stream_idle_limit = 5 } }).stream_idle_limit, 5,
+    "nested idle limit accepted")
+  t.assert_eq(config.resolve({ stream_idle_limit = 0 }).stream_idle_limit, 0,
+    "zero disables the idle limit")
+  t.assert_eq(config.resolve({ stream_idle_limit = -1 }), nil, "negative idle limit invalid")
+  t.assert_eq(config.resolve({ stream_idle_limit = "soon" }), nil, "non-numeric idle limit invalid")
 end)
 
 t.run("Agent loop honors step budget and disabled mode", function()

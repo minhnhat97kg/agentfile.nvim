@@ -50,6 +50,17 @@ function M.resolve(config)
     return nil, "agent.command_timeout must be a positive number of seconds"
   end
 
+  -- Silence limit for one model stream, in seconds. A stream that stops
+  -- sending data this long is killed (the connection timeout alone does not
+  -- cover a started stream). 0 means "no limit".
+  local stream_idle_limit = config.stream_idle_limit or agent.stream_idle_limit
+  if stream_idle_limit == nil then
+    stream_idle_limit = require("agentfile.client").DEFAULT_STREAM_IDLE_LIMIT
+  end
+  if type(stream_idle_limit) ~= "number" or stream_idle_limit < 0 then
+    return nil, "stream_idle_limit must be a non-negative number of seconds"
+  end
+
   -- Transient HTTP failures (429/5xx/connection) are retried automatically.
   local retries = config.retries
   if retries == nil then retries = agent.retries end
@@ -68,6 +79,7 @@ function M.resolve(config)
     max_steps = max_steps,
     max_format_errors = max_format_errors,
     wall_time_limit = wall_time_limit,
+    stream_idle_limit = stream_idle_limit,
     command_timeout = command_timeout,
     retries = retries,
     retry_delay_ms = retry_delay_ms,

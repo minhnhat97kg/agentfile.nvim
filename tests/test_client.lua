@@ -165,6 +165,39 @@ t.run("Payload usage request is opt-in and has no native tools", function()
   t.assert_eq(with.stream_options, { include_usage = true }, "usage requested when opted in")
 end)
 
+t.run("A stalled model stream is killed after the idle limit", function()
+  local uv = vim.uv or vim.loop
+  -- Accepts the connection, sends one SSE line, then goes silent forever.
+  local server = uv.new_tcp()
+  server:bind("127.0.0.1", 0)
+  server:listen()
+  local port = server:getsockname()[2]
+  local clients = {}
+  server:on("connection", function(c)
+    clients[#clients + 1] = c
+    c:write('data: {"choices":[{"delta":{"content":"hel"}}]}\n')
+  end)
+
+  local done, err_msg = false, nil
+  client.stream_chat({
+    host = "http://127.0.0.1:" .. port .. "/v1",
+    model = "stall-test",
+    retries = 0,
+    stream_idle_limit = 1,
+  }, { { role = "user", content = "hi" } }, {
+    on_complete = function() done = true end,
+    on_error = function(e) err_msg = e; done = true end,
+  })
+
+  t.assert_true(vim.wait(15000, function() return done end, 50), "request finished")
+  t.assert_true(err_msg ~= nil, "a stalled stream ends in an error, not silence")
+  t.assert_true(err_msg:find("stalled", 1, true) ~= nil, "error names the stall")
+  t.assert_true(err_msg:find("no data for 1s", 1, true) ~= nil, "error states the limit")
+
+  for _, c in ipairs(clients) do pcall(c.close, c) end
+  server:close()
+end)
+
 t.run("Retry classification", function()
   local retryable, reason = client.classify_retry(429, nil)
   t.assert_eq(retryable, true, "429 retries")

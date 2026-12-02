@@ -141,7 +141,8 @@ agent:
 Other keys: `token` (API key, e.g. `env:OPENAI_API_KEY`), `skills` (list of allowed tools),
 `temperature`, `top_p`, `max_tokens`, `retries`, `retry_delay_ms`, `include_usage`,
 `thinking` (`enabled`, `concise`, `budget_tokens`, `keep_on_error`), and
-`agent.wall_time_limit`, `agent.command_timeout`.
+`agent.wall_time_limit`, `agent.stream_idle_limit` (kill a model stream silent for N
+seconds, default 90, 0 disables), `agent.command_timeout`.
 
 Setup:
 
@@ -186,6 +187,11 @@ package main
 func main() { println("hi") }
 EOF
 ```
+
+File tools work through Neovim when the file is open: `read_file` and `edit_file`
+read the buffer's content (unsaved changes are visible to the model), and
+`write_file`/`edit_file` save through the buffer, so the open editor is never
+left stale. Files without a loaded buffer go straight to disk.
 
 Register your own tool from Lua:
 

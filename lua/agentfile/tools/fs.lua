@@ -4,6 +4,79 @@ local confine = require("agentfile.tools.confine")
 
 local M = {}
 
+--- Loaded, modifiable file buffer for a path, when there is one. Buffers
+--- with a buftype (help, quickfix, ...) are virtual and never intercept.
+---@param path string|any
+---@return number|nil
+local function buffer_for(path)
+  if type(path) ~= "string" or path == "" then return nil end
+  local abs = vim.fn.fnamemodify(path, ":p")
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf)
+      and vim.api.nvim_buf_get_name(buf) == abs
+      and vim.bo[buf].buftype == ""
+      and vim.bo[buf].modifiable == true then
+      return buf
+    end
+  end
+  return nil
+end
+
+--- File content, preferring the loaded buffer so the model sees unsaved
+--- changes. Returns nil and the error text when nothing can be read.
+---@param path string
+---@return string|nil content, string|nil err
+local function read_content(path)
+  local buf = buffer_for(path)
+  if buf then
+    local content = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+    if content ~= "" and vim.bo[buf].endofline then
+      content = content .. "\n"
+    end
+    return content
+  end
+  local file, err = io.open(path, "r")
+  if not file then return nil, tostring(err) end
+  local content = file:read("*all") or ""
+  file:close()
+  return content
+end
+
+--- Split content the way a buffer stores it: no trailing empty line for a
+--- final newline, empty content is an empty list.
+---@param content string
+---@return string[]
+local function content_lines(content)
+  local lines = content == "" and {} or vim.split(content, "\n", { plain = true })
+  if lines[#lines] == "" and content:sub(-1) == "\n" then
+    table.remove(lines)
+  end
+  return lines
+end
+
+--- Write content, preferring the loaded buffer so open editors stay in sync
+--- and a later user :w cannot shadow the model's write. Returns nil when no
+--- buffer handled it (caller falls back to disk), otherwise the save result.
+---@param path string
+---@param content string
+---@return boolean|nil
+local function write_content(path, content)
+  local buf = buffer_for(path)
+  if not buf then return nil end
+  local lines = content_lines(content)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  if content ~= "" then
+    vim.bo[buf].endofline = (content:sub(-1) == "\n")
+  end
+  -- A chat buffer's :w would otherwise trigger a send mid-tool.
+  local state = require("agentfile.state").get(buf)
+  local was_suppressed = state.suppress_save_hook
+  state.suppress_save_hook = true
+  local ok = vim.fn.bufsave(buf) == 0
+  state.suppress_save_hook = was_suppressed
+  return ok
+end
+
 function M.read_file(args, cb, context)
   local path = args.path
   if not path or path == "" then
@@ -30,26 +103,23 @@ function M.read_file(args, cb, context)
       .. vim.json.encode({ path = path }) .. ") and then read its child file paths.")
   end
 
-  local file, err = io.open(path, "r")
-  if not file then
+  local content, err = read_content(path)
+  if content == nil then
     return cb(false, "Error: could not open file " .. path .. " (working directory: "
       .. vim.fn.getcwd() .. "): " .. tostring(err))
   end
 
-  local lines = {}
+  local all_lines = content_lines(content)
   local start_l = tonumber(args.start_line) or 1
   local end_l = tonumber(args.end_line) or math.huge
   if start_l < 1 then start_l = 1 end
   if end_l < start_l then end_l = start_l end
 
-  local total_lines = 0
-  for line in file:lines() do
-    total_lines = total_lines + 1
-    if total_lines >= start_l and total_lines <= end_l then
-      table.insert(lines, line)
-    end
+  local total_lines = #all_lines
+  local lines = {}
+  for i = start_l, math.min(end_l, total_lines) do
+    table.insert(lines, all_lines[i])
   end
-  file:close()
 
   local budget = truncate.budget(context and context.config)
 
@@ -89,13 +159,17 @@ function M.write_file(args, cb, context)
     return cb(false, "Error: 'path' argument is required for write_file")
   end
 
-  local file = io.open(path, "w")
-  if not file then
-    return cb(false, "Error: could not write to file " .. path)
+  local via_buffer = write_content(path, content)
+  if via_buffer == nil then
+    local file = io.open(path, "w")
+    if not file then
+      return cb(false, "Error: could not write to file " .. path)
+    end
+    file:write(content)
+    file:close()
+  elseif via_buffer == false then
+    return cb(false, "Error: could not save " .. path .. " through its open buffer")
   end
-
-  file:write(content)
-  file:close()
 
   cb(true, "Successfully wrote " .. tostring(#content) .. " bytes to " .. path)
 end
@@ -108,12 +182,10 @@ function M.edit_file(args, cb, context)
     return cb(false, "Error: 'path', 'target', and 'replacement' are required for edit_file")
   end
 
-  local file = io.open(path, "r")
-  if not file then
-    return cb(false, "Error: could not open file " .. path)
+  local content, err = read_content(path)
+  if content == nil then
+    return cb(false, "Error: could not open file " .. path .. ": " .. tostring(err))
   end
-  local content = file:read("*all")
-  file:close()
 
   if not content:find(target, 1, true) then
     return cb(false, "Error: target string not found in " .. path
@@ -165,12 +237,17 @@ function M.edit_file(args, cb, context)
     new_content = content:sub(1, s - 1) .. replacement .. content:sub(e + 1)
   end
 
-  local out_file = io.open(path, "w")
-  if not out_file then
-    return cb(false, "Error: could not write to file " .. path)
+  local via_buffer = write_content(path, new_content)
+  if via_buffer == nil then
+    local out_file = io.open(path, "w")
+    if not out_file then
+      return cb(false, "Error: could not write to file " .. path)
+    end
+    out_file:write(new_content)
+    out_file:close()
+  elseif via_buffer == false then
+    return cb(false, "Error: could not save " .. path .. " through its open buffer")
   end
-  out_file:write(new_content)
-  out_file:close()
 
   cb(true, "Successfully edited " .. path)
 end
