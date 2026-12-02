@@ -105,28 +105,15 @@ function M.get_schema_prompt(skill_names)
 ]] .. table.concat(list, "\n") .. [[
 
 TOOL CALLING RULES:
-1. Write tool calls at the start of a line in format: @tool_name({"param": "value"})
-2. Never wrap tool calls in code fences or quotes.
-3. Call tools yourself directly; do NOT ask the user to run commands.
-4. Batch read-only calls, but use at most ONE file-modifying or command call (@write_file, @edit_file, @run_command) per turn.
-5. If a tool fails, read the error message carefully and fix the issue; do not repeat identical failing calls.
-6. When the task is complete, call @done({"summary": "what changed and how it was verified"}) as the only call in that turn.
-7. For multi-line code or scripts, use a heredoc so you never have to escape quotes/newlines inside a JSON string:
+1. Start a line with @tool_name({"param": "value"}). No code fences or quotes around it; the closing ")" is required.
+2. Call tools yourself; never ask the user to run commands.
+3. Several read-only calls per turn are fine; at most ONE @write_file, @edit_file or @run_command per turn.
+4. If a tool fails, read the error and change your approach; never repeat the same failing call.
+5. For multi-line text use a heredoc instead of JSON escapes. The body is the content (write_file), the replacement (edit_file) or the command (run_command):
    @write_file({"path": "src/main.go"}) <<'EOF'
    package main
-   func main() { println("hi") }
    EOF
-   The body between the markers is the file content (for write_file), the replacement (for edit_file), or the command (for run_command).
-8. Find text in files with @search({"pattern": "..."}) and list files by name with @search({"glob": "*.lua"}) before reading many files. Prefer a narrow path/glob and a specific pattern.
-
-Correct:
-@read_file({"path": "src/main.rs"})
-@list_files({"path": "src"})
-
-Wrong:
-```bash
-@list_files({"path": "."})
-```]]
+6. Answer questions in plain text. Call @done({"summary": "..."}) alone, only after you changed files or ran commands.]]
 end
 
 --- Execute a tool by name
@@ -166,7 +153,7 @@ M.register("write_file", {
 M.register("edit_file", {
   description = "Replace target substring with replacement. Target must be unique unless occurrence/replace_all is given; otherwise prefer write_file. Multi-line replacement: @edit_file({\"path\":\"x\",\"target\":\"old\"}) <<'EOF' ... EOF",
   parameters = { path = "string", target = "string", replacement = "string (or heredoc body)", occurrence = "number (optional, 1-based)", replace_all = "boolean (optional)" },
-  example = '@edit_file({"path": "config.json", "target": "\"debug\": false", "replacement": "\"debug\": true"})',
+  example = '@edit_file({"path": "config.json", "target": "\\"debug\\": false", "replacement": "\\"debug\\": true"})',
   is_dangerous = true,
   run = fs.edit_file
 })
@@ -185,17 +172,14 @@ M.register("list_files", {
 })
 
 M.register("search", {
-  description = "Search file contents with a regex (pattern), or list files by glob when pattern is omitted. Uses ripgrep when available; results are path:line: text",
+  description = "Search file contents with a regex (pattern), or list files by glob when pattern is omitted. Results are path:line: text",
   parameters = {
-    pattern = "string (optional; regex for file contents, use fixed_strings for literal text; omit to list files)",
-    glob = "string (optional, e.g. *.lua or src/**/*.ts; filters content matches or selects files when pattern is omitted)",
+    pattern = "string (optional; regex, omit to list files)",
+    glob = "string (optional, e.g. *.lua)",
     path = "string (optional, defaults to .)",
-    type = "string (optional, for file listing only: file, dir, or all; default file)",
-    case_sensitive = "boolean (optional; default smart-case)",
-    fixed_strings = "boolean (optional)",
-    context_lines = "number (optional, default 0)",
+    fixed_strings = "boolean (optional, literal text)",
+    context_lines = "number (optional)",
     max_results = "number (optional, default 100)",
-    timeout_ms = "number (optional, default 30000)",
   },
   example = '@search({"pattern": "tool_calls", "path": "lua", "glob": "*.lua"})',
   is_dangerous = false,
@@ -203,21 +187,19 @@ M.register("search", {
 })
 
 M.register("run_command", {
-  description = "Execute a shell command in the background and capture stdout/stderr. Supports cwd, env, and timeout. Multi-line script: @run_command <<'EOF' ... EOF",
+  description = "Run a shell command and capture stdout/stderr. Multi-line script: @run_command <<'EOF' ... EOF",
   parameters = {
     command = "string (or heredoc body)",
-    cwd = "string (optional, defaults to Neovim's working directory)",
-    env = "object (optional, extra environment variables)",
+    cwd = "string (optional)",
     timeout_ms = "number (optional, default 120000)",
-    stdin = "string (optional)",
   },
-  example = '@run_command({"command": "cargo test", "timeout_ms": 120000})',
+  example = '@run_command({"command": "cargo test"})',
   is_dangerous = true,
   run = shell.run_command
 })
 
 M.register("done", {
-  description = "Mark the task complete. Call ALONE as the final step, after verifying your work",
+  description = "Mark the work complete, alone, after you changed files or ran commands. Never use it to answer a question",
   parameters = { summary = "string (optional, what changed and how it was verified)" },
   example = '@done({"summary": "Fixed the parser and ran the test suite."})',
   is_dangerous = false,

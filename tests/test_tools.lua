@@ -246,3 +246,21 @@ t.run("Heredoc body writes a file end to end", function()
 
   os.remove("tests/scratch_heredoc.txt")
 end)
+
+t.run("edit_file miss names the closest line", function()
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "alpha", "clean: ## Remove build artifacts", "\trm -f result result-*", "omega" }, path)
+  tools.execute("edit_file", { path = path, target = "clean: ## Remove build artefacts\nx", replacement = "y" }, function(ok, msg)
+    t.assert_eq(ok, false, "miss refused")
+    t.assert_true(msg:find("Closest line 2: clean: ## Remove build artifacts", 1, true) ~= nil, "closest line named")
+  end)
+  os.remove(path)
+end)
+
+t.run("tool prompt stays compact and its examples are valid JSON", function()
+  local prompt = tools.get_schema_prompt()
+  t.assert_true(#prompt < 4200, "tools prompt under 4200 chars, got " .. #prompt)
+  for example in prompt:gmatch("Example: @[a-z_]+%((%b{})%)") do
+    t.assert_true(pcall(vim.json.decode, example), "valid JSON example: " .. example)
+  end
+end)

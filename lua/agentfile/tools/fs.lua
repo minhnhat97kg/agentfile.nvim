@@ -77,6 +77,24 @@ local function write_content(path, content)
   return ok
 end
 
+--- First line of `content` that holds the start of the target's first
+--- non-blank line. Helps a small model that mistyped the target.
+---@param content string
+---@param target string
+---@return number|nil line_number, string|nil line
+local function closest_line(content, target)
+  local first = target:match("[^\n]*%S[^\n]*")
+  if not first then return nil end
+  first = vim.trim(first)
+  local probe = first:sub(1, math.min(#first, 20))
+  local n = 0
+  for line in (content .. "\n"):gmatch("(.-)\n") do
+    n = n + 1
+    if line:find(probe, 1, true) then return n, line end
+  end
+  return nil
+end
+
 function M.read_file(args, cb, context)
   local path = args.path
   if not path or path == "" then
@@ -188,8 +206,13 @@ function M.edit_file(args, cb, context)
   end
 
   if not content:find(target, 1, true) then
-    return cb(false, "Error: target string not found in " .. path
-      .. ". Read the file first and copy the exact text, including whitespace.")
+    local msg = "Error: target string not found in " .. path
+      .. ". Read the file first and copy the exact text, including whitespace."
+    local n, line = closest_line(content, target)
+    if n then
+      msg = msg .. string.format(" Closest line %d: %s", n, line:sub(1, 120))
+    end
+    return cb(false, msg)
   end
 
   -- Count occurrences so an ambiguous target cannot silently edit the wrong place.

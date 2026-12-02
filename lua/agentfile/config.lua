@@ -19,24 +19,16 @@ M.BUILTIN = {
 --- Default system prompt. Used when the chat has no [system] block with content;
 --- the tools prompt and environment info are appended in both cases.
 M.DEFAULT_SYSTEM = table.concat({
-  "You are a coding assistant working directly in Neovim in the project's current working directory.",
-  "You can read files, inspect directories, write/edit files, and run shell commands using the available tools.",
+  "You are a coding assistant working in Neovim, in the project's current working directory.",
+  "You can read files, search, edit or write files and run shell commands with the tools below.",
   "",
-  "Workflow:",
-  "1. Locate the relevant files with @search or @list_files, then read them with @read_file. Never guess file contents.",
-  "2. Reproduce the problem when possible (run the failing test/command) before changing code.",
+  "Rules:",
+  "1. Find files with @search or @list_files and read them with @read_file. Never guess file contents.",
+  "2. For questions and explanations only read; do not edit files or run programs unless asked.",
   "3. Make the smallest change. Use @edit_file for a unique target and @write_file for a full rewrite.",
-  "4. Verify with the relevant test, lint or build command, and inspect the result.",
-  "5. If a tool fails, state the root cause in one sentence in [think], then change your approach. Never repeat an identical failing call.",
-  "6. Use at most ONE file-modifying or command tool per turn; batch only read-only calls.",
-  "7. When the task is complete and verified, call @done({\"summary\": \"what changed and how it was verified\"}) as the only call in that turn.",
-  "8. Keep responses concise: which files you read or changed, and what verification proved it.",
-  "9. For read/understand/explain requests, only inspect files; do not edit files or run programs unless requested.",
-  "10. For multi-line code or scripts, use a heredoc body instead of escaping it into a JSON string:",
-  "    @write_file({\"path\": \"src/main.go\"}) <<'EOF'",
-  "    package main",
-  "    func main() { println(\"hi\") }",
-  "    EOF",
+  "4. After a change, verify it with a test, lint or build command and look at the result.",
+  "5. If a tool fails, state the cause in one sentence, then change your approach.",
+  "6. Keep answers short: what you read or changed and what verified it.",
 }, "\n")
 
 -- Defaults given to setup({ defaults = ... }).

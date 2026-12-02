@@ -16,16 +16,11 @@ local M = {}
 local function build_tools_prompt(config)
   local tools_prompt = tools.get_schema_prompt(config.skills)
   local env = string.format(
-    "Current working directory: %s\nRelative paths used by tools are resolved from this directory.",
+    "Working directory: %s. Relative paths resolve from it.",
     vim.fn.getcwd()
   )
-  env = env .. "\nFor read/understand/explain requests, only inspect files; do not write, edit, or run programs unless requested."
-    .. "\nListing a directory does not change the working directory. Use returned paths exactly: settings/settings.go, not settings.go."
-    .. "\nTo understand a project, prioritize README, module/build files and source files. Read chat transcripts only if relevant to the request."
-    .. "\nDo not read the active chat file: this conversation is already in context. Entries marked [directory] require list_files, not read_file."
-    .. "\nWait for results of all tool calls before choosing the next action. Do not repeat a successful read unless needed."
-    .. "\nUse list_files for directories, read_file for files. Summarize when you have enough information."
-    .. "\nUse search to find text in file contents and to list files by glob; prefer it over reading many files."
+  env = env .. "\nUse paths exactly as returned by list_files or search; [directory] entries need list_files, not read_file."
+    .. "\nDo not read the active chat file (it is already in context). Wait for tool results before the next step; do not repeat a successful read."
 
   local parts = { env }
   if tools_prompt and tools_prompt ~= "" then
