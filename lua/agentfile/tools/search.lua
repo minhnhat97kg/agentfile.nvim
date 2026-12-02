@@ -67,14 +67,25 @@ local function expand_glob(root, pattern, confine_root)
     pattern = "**/" .. pattern
   end
 
-  local matches = vim.fn.globpath(root, pattern, false, true)
+  -- Walk the tree ourselves: skip ignored and hidden directories without
+  -- entering them and never follow a symlinked directory (globpath would
+  -- walk a link such as ./result into /nix/store and freeze Neovim).
+  local ok_glob, matcher = pcall(vim.glob.to_lpeg, pattern)
+  if not ok_glob then return {} end
+  local matches, visited = {}, 0
+  local function descend(name) -- false stops vim.fs.dir from entering a directory
+    return not (SKIP_DIRS[name] or name:sub(1, 1) == ".")
+  end
+  for rel in vim.fs.dir(root, { depth = 25, skip = descend }) do
+    visited = visited + 1
+    if visited > 50000 then break end
+    if matcher:match(rel) and not rel:find("/%.") and rel:sub(1, 1) ~= "." then
+      matches[#matches + 1] = root .. "/" .. rel
+    end
+  end
   local out = {}
   for _, path in ipairs(matches) do
-    local full = path
-    if full:sub(1, 1) ~= "/" then
-      full = root .. "/" .. full
-    end
-    full = vim.fs.normalize(full)
+    local full = vim.fs.normalize(path)
     if not is_ignored(full, root) and confine.allowed(full, confine_root) then
       local readable = vim.fn.filereadable(full) == 1
       local directory = vim.fn.isdirectory(full) == 1
