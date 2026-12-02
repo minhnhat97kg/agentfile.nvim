@@ -47,7 +47,8 @@ in visual mode and run `:AgentfileAdd`.
 `:AgentfileDo` works on the selected lines (or the current line) of a regular file. Without a task
 it asks for one. The model's answer replaces exactly those lines in one undoable change, and the file
 is not saved. It uses the last chat's header (host, model, token) and the same trust prompt as the
-chat. If the lines changed while waiting, the answer goes to the unnamed register instead.
+chat, and sends the newest part of that chat's conversation (up to 8000 characters) as background,
+so the model keeps the session's context. Nothing is written back to the chat. If the lines changed while waiting, the answer goes to the unnamed register instead.
 
 `:AgentfileSearch` runs without a chat buffer and only reads: the model may call `read_file`,
 `list_files` and `search`, and only for paths inside the working directory (symlinks resolved, `.env`

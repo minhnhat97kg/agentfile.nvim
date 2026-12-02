@@ -375,3 +375,29 @@ t.run("the spinner timer is stopped on every outcome and on buffer wipe", functi
   uv.new_timer = real_new
   if not ok then error(err, 0) end
 end)
+
+t.run("the last chat's conversation is sent as background, bounded and delimited", function()
+  sandbox({}, function()
+    local lines = { "---", "model: m", "---", "[me]", "we use tabs here", "[agent]", "ok" }
+    for i = 1, 600 do lines[#lines + 1] = "filler line number " .. i end
+    set_chat(lines)
+    new_file({ "x" })
+    vim.cmd("1AgentfileDo fix")
+    local msg = calls[1].messages[2].content
+    t.assert_true(msg:find("Chat conversation so far", 1, true) ~= nil, "history section present")
+    t.assert_true(msg:find("filler line number 600", 1, true) ~= nil, "newest lines kept")
+    t.assert_true(msg:find("we use tabs here", 1, true) == nil, "oldest lines dropped by the cap")
+    t.assert_true(msg:find("earlier conversation omitted", 1, true) ~= nil, "cut is announced")
+    t.assert_true(msg:find("model: m", 1, true) == nil, "header is not part of the history")
+    t.assert_true(#msg < 8000 + 3000, "request stays bounded")
+  end)
+end)
+
+t.run("a chat with no conversation adds no history section", function()
+  sandbox({}, function()
+    set_chat({ "---", "model: m", "---" })
+    new_file({ "x" })
+    vim.cmd("1AgentfileDo fix")
+    t.assert_true(calls[1].messages[2].content:find("Chat conversation", 1, true) == nil, "no section")
+  end)
+end)
