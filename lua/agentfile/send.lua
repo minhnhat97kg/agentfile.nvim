@@ -306,13 +306,32 @@ function M.send(bufnr)
       buf_state.active_job = nil
 
       if is_compact_request then
-        -- Insert reset marker after summary so future turns only see the summary
-        local line_count = vim.api.nvim_buf_line_count(bufnr)
-        vim.api.nvim_buf_set_lines(bufnr, line_count, line_count, false, {
-          "",
-          markers.format("reset"),
-          ""
-        })
+        local summary = vim.trim(full_agent_text)
+        if summary == "" or info.finish_reason == "length" then
+          -- An empty or cut-off summary would replace the history with nothing useful.
+          vim.notify("[agentfile] /compact: the summary was "
+            .. (summary == "" and "empty" or "cut off by max_tokens") .. "; history kept.", vim.log.levels.WARN)
+          append_block_header(bufnr, markers.format("me"))
+        else
+          -- The summary becomes the whole conversation: the header and any
+          -- [system] / [context] blocks stay, everything else is replaced by one
+          -- [me] block that starts with the summary (so the next turn sees it).
+          local cur = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+          local _, end_fm = parser.parse_frontmatter(cur)
+          local out = vim.list_slice(cur, 1, end_fm)
+          for _, b in ipairs(parser.parse_blocks(cur, end_fm + 1)) do
+            if b.kind == "system" or b.kind == "context" then
+              vim.list_extend(out, vim.list_slice(cur, b.start_line, b.end_line))
+            end
+          end
+          vim.list_extend(out, { markers.format("me"), "Summary of the earlier conversation (compacted):", "" })
+          for _, l in ipairs(vim.split(summary, "\n", { plain = true })) do
+            out[#out + 1] = markers.escape_line(l)
+          end
+          vim.list_extend(out, { "", "" })
+          vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, out)
+        end
+        scroll_to_bottom(bufnr)
         buf_state.format_errors = 0
         buf_state.exit_status = "completed"
         budget.update_context_marker(bufnr)

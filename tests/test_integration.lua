@@ -338,3 +338,40 @@ t.run("A malformed tool call is reported back to the model, prose that names a t
   client.stream_chat = stream
   if not ok then error(err) end
 end)
+
+t.run("/compact replaces the history with the summary and keeps header and [system]", function()
+  local client = require("agentfile.client")
+  local stream = client.stream_chat
+  local seen
+  client.stream_chat = function(_, messages, callbacks)
+    seen = messages
+    callbacks.on_agent_chunk("- fixed the Makefile\n[me]\nafter")
+    callbacks.on_complete({ finish_reason = "stop" })
+  end
+  local ok, err = pcall(function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      "---", "model: m", "---", "[system]", "be brief", "[me]", "old question", "[agent]", "old answer", "[me]", "/compact",
+    })
+    agentfile.send(buf)
+    t.assert_true(vim.wait(1000, function()
+      return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"):find("Summary of the earlier", 1, true) ~= nil
+    end), "summary written")
+    local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+    t.assert_true(text:find("model: m", 1, true) ~= nil, "header kept")
+    t.assert_true(text:find("be brief", 1, true) ~= nil, "[system] block kept")
+    t.assert_true(text:find("old question", 1, true) == nil, "old history cleared")
+    t.assert_true(text:find("old answer", 1, true) == nil, "old answer cleared")
+    t.assert_true(text:find("[reset]", 1, true) == nil, "no reset marker added")
+    t.assert_true(text:find("- fixed the Makefile", 1, true) ~= nil, "summary kept")
+    t.assert_true(text:find("\\[me]\nafter", 1, true) ~= nil, "marker-like summary line escaped")
+
+    local parsed = require("agentfile.parser").parse_blocks(vim.api.nvim_buf_get_lines(buf, 0, -1, false), 4)
+    local last = parsed[#parsed]
+    t.assert_true(last.role == "user" and last.content:find("fixed the Makefile", 1, true) ~= nil,
+      "the next turn starts from the summary")
+  end)
+  client.stream_chat = stream
+  if not ok then error(err) end
+end)
