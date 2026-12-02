@@ -28,7 +28,10 @@ local FOLDTEXT = "v:lua.require'agentfile.render'.foldtext()"
 -- conceal_lines (0.11+) removes a whole line, screen rows included.
 local CONCEAL_LINES = vim.fn.has("nvim-0.11") == 1
 
-local WIN_KEYS = { "conceallevel", "concealcursor", "foldmethod", "foldenable", "foldtext", "foldlevel", "fillchars" }
+local WIN_KEYS = {
+  "conceallevel", "concealcursor", "foldmethod", "foldenable", "foldtext", "foldlevel", "fillchars",
+  "linebreak", "breakindent", "breakindentopt",
+}
 
 local HIGHLIGHTS = {
   AgentfileDotUser = { link = "DiagnosticInfo" },
@@ -428,7 +431,10 @@ local function build(bufnr)
       end
     elseif kind == "think" then
       local fold_end = last_content_line(lines, b.start_line, b.end_line)
-      local foldable = fold_end > b.start_line
+      -- The block still being written stays open: folding it mid-stream would
+      -- hide its text and leave the newest line bare below the fold.
+      local live = BUSY[status] and b == blocks[#blocks]
+      local foldable = fold_end > b.start_line and not live
       head = {}
       if foldable then
         head[#head + 1] = { OPEN .. " ", "AgentfileMuted" }
@@ -461,6 +467,9 @@ local function build(bufnr)
     -- Body: indent every non-empty line; tool calls get their own overlay.
     for r = body_from, body_to do
       if not cache.hidden[r] and (lines[r] or ""):find("%S") then
+        if kind == "think" then
+          add(r - 1, 0, { end_row = r - 1, end_col = #lines[r], hl_group = "AgentfileMuted" })
+        end
         local p = call_at[r]
         if p and call_renderable(p.tool) then
           add_call(r, p)
@@ -810,6 +819,10 @@ function M.sync_windows()
         vim.wo[win].foldenable = true
         vim.wo[win].foldlevel = 0
         vim.wo[win].foldtext = FOLDTEXT
+        -- Wrap at word boundaries; continuation rows line up with the 2-column body indent.
+        vim.wo[win].linebreak = true
+        vim.wo[win].breakindent = true
+        vim.wo[win].breakindentopt = "shift:2"
         -- Closed folds are padded with the fold fill character; use a space.
         vim.wo[win].fillchars = fold_fillchars(orig.fillchars)
         pcall(function() require("agentfile.ui").apply_winbar(win) end)

@@ -324,3 +324,16 @@ t.run("Chat window options are not applied to unrelated buffers", function()
   vim.wait(20, function() return false end)
   t.assert_true(vim.wo.conceallevel ~= 2 or vim.b[plain].agentfile_chat ~= true, "plain buffer untouched")
 end)
+
+t.run("A think block still being written is not folded; it folds once idle", function()
+  local buf = new_chat({ "[me]", "x", "[think]", "one", "two", "three" })
+  local st = state.get(buf)
+  st.status = "streaming"
+  render.on_status(buf)
+  vim.wait(100, function() return false end)
+  t.assert_eq(render.cache(buf).summary[3], nil, "no fold while streaming")
+  st.status = "idle"
+  render.on_status(buf)
+  vim.wait(100, function() return false end)
+  t.assert_true(render.cache(buf).summary[3] ~= nil, "folded when idle")
+end)
