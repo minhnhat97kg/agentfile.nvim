@@ -40,15 +40,18 @@ in visual mode and run `:AgentfileAdd`.
 |---|---|---|
 | `:Agentfile [file]` | `<leader>at` | Toggle the chat side panel |
 | `:AgentfileAdd [diff [staged] \| diag \| files...]` | `<leader>aa` (normal: current file, visual: selection) | Add context to the chat |
-| `:[range]AgentfileDo [task]` | none | Replace the lines with one model reply to the task (no tools, no save) |
+| `:[range]AgentfileDo [task]` | none | Send the lines to the chat as a turn; its final answer replaces them (no save) |
 | `:AgentfileSearch [question]` | none | Let the model search the project; its hits go to the quickfix list |
 | `:AgentfileStop` | `<leader>ax` | Cancel the running request or command |
 
-`:AgentfileDo` works on the selected lines (or the current line) of a regular file. Without a task
-it asks for one. The model's answer replaces exactly those lines in one undoable change, and the file
-is not saved. It uses the last chat's header (host, model, token) and the same trust prompt as the
-chat, and sends the newest part of that chat's conversation (up to 8000 characters) as background,
-so the model keeps the session's context. Nothing is written back to the chat. If the lines changed while waiting, the answer goes to the unnamed register instead.
+`:AgentfileDo` works on the selected lines (or the current line) of a regular file, up to 200 lines.
+Without a task it asks for one. The selection is sent to the last chat as one turn, with the task, the
+file name and the line numbers, so the chat's normal agent loop runs it: its history, tools, approval
+and trust prompt. The lines stay in the file as a highlighted placeholder until that turn ends with a
+plain final answer. The answer then replaces exactly those lines in one undoable change (`u` undoes
+it), and the file is not saved. A failed request, a `:AgentfileStop`, a cut-off answer or a turn that
+ends without an answer changes nothing. If the lines changed while waiting, the answer goes to the
+unnamed register instead. The chat keeps the exchange, so later turns still have that context.
 
 `:AgentfileSearch` runs without a chat buffer and only reads: the model may call `read_file`,
 `list_files` and `search`, and only for paths inside the working directory (symlinks resolved, `.env`

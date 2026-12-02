@@ -27,14 +27,16 @@ CONTENTS                                                    *agentfile-contents*
     Keymaps: <leader>aa (normal: current file, visual: selection)
 
 :[range]AgentfileDo [task]                                        *:AgentfileDo*
-    Replace the lines in [range] (default: current line) with one model reply
-    to [task] (asked with vim.ui.input when omitted). Regular files only, not
-    chat buffers. The reply is text only: no tools run, no file is saved.
-    Config comes from the last chat's header (host, model, token) merged over
-    setup(); an untrusted host is confirmed first, as in the chat. The change is
-    one undo step. If the selected lines changed while waiting, the answer is
-    left in the unnamed register. One request per buffer; :AgentfileStop
-    cancels it.
+    Send the lines in [range] (default: current line, at most 200 lines) and
+    [task] (asked with vim.ui.input when omitted) to the chat as one [me]
+    block, and run the chat normally: its history, tools, approval and host
+    trust prompt apply. The lines stay in the file as a highlighted
+    placeholder; when the chat turn ends with a plain answer, that answer
+    replaces them (one undo step, the file is not saved). Regular files only,
+    not chat buffers; the chat must be idle. If the selected lines changed
+    while waiting, the answer is left in the unnamed register. An error,
+    :AgentfileStop or a turn that ends without an answer leaves the lines as
+    they were.
 
 :AgentfileSearch [question]                                   *:AgentfileSearch*
     Ask the model to find places in the project (asked with vim.ui.input when

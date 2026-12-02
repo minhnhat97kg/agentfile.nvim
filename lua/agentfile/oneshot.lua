@@ -1,6 +1,6 @@
 -- lua/agentfile/oneshot.lua
 -- Shared pieces of one-off model requests that have no chat buffer
--- (:AgentfileDo, :AgentfileSearch): notices, the last chat's header, the
+-- (:AgentfileSearch): notices, the last chat's header, the
 -- config and host trust gate, and starting/killing a stream.
 local client = require("agentfile.client")
 local config_mod = require("agentfile.config")
@@ -33,27 +33,6 @@ end
 ---@return table
 function M.chat_header()
   return (parser.parse_frontmatter(chat_lines()))
-end
-
---- The newest part of the last chat's conversation (header excluded), at most
---- `max_chars` long and cut at a line boundary. "" when there is none. It is
---- background for a one-off request, so the model keeps the session's context.
----@param max_chars number
----@return string
-function M.chat_history(max_chars)
-  local lines = chat_lines()
-  local _, end_fm = parser.parse_frontmatter(lines)
-  local last = #lines
-  while last > end_fm and vim.trim(lines[last]) == "" do last = last - 1 end
-  local first, used = last + 1, 0
-  while first > end_fm + 1 and used + #lines[first - 1] + 1 <= max_chars do
-    first = first - 1
-    used = used + #lines[first] + 1
-  end
-  if first > last then return "" end
-  local text = table.concat(lines, "\n", first, last)
-  if first > end_fm + 1 then text = "(earlier conversation omitted)\n" .. text end
-  return text
 end
 
 --- Config for a one-off request, built from the last chat's header. The

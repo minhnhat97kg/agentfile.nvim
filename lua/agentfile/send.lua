@@ -51,6 +51,14 @@ local function unparsed_call_line(text)
   return nil
 end
 
+--- A :AgentfileDo waiting on this chat ends here without a final answer. Loaded
+--- lazily: agentfile.do is a sibling module that must not be required first here.
+---@param bufnr number
+---@param reason string
+local function do_abort(bufnr, reason)
+  require("agentfile.do").abort(bufnr, reason)
+end
+
 local function retry_format_error(bufnr, config, agent, buf_state, reason)
   buf_state.format_errors = (buf_state.format_errors or 0) + 1
   buf_state.last_format_error = reason
@@ -62,6 +70,7 @@ local function retry_format_error(bufnr, config, agent, buf_state, reason)
       "Repeated invalid responses (%d/%d): %s. Send a new [me] request to continue.",
       buf_state.format_errors, max_errors, reason
     ))
+    do_abort(bufnr, "repeated invalid responses")
     return
   end
 
@@ -134,6 +143,7 @@ function M.send(bufnr)
         "Reached agent.wall_time_limit (%ss). Send a new [me] request to continue.",
         agent.wall_time_limit
       ))
+      do_abort(bufnr, "reached agent.wall_time_limit")
       return
     end
   end
@@ -187,6 +197,7 @@ function M.send(bufnr)
   if agent.enabled and (buf_state.agent_steps or 0) >= agent.max_steps then
     buf_state.exit_status = "limits_exceeded"
     transcript.show_error(bufnr, "Reached agent.max_steps (" .. agent.max_steps .. "). Send a new [me] request to continue.")
+    do_abort(bufnr, "reached agent.max_steps")
     return
   end
 
@@ -337,6 +348,7 @@ function M.send(bufnr)
         budget.update_context_marker(bufnr)
         buf_state.suppress_save_hook = false
         state.transition(bufnr, "idle")
+        do_abort(bufnr, "the chat ran /compact")
         return
       end
 
@@ -388,6 +400,7 @@ function M.send(bufnr)
         budget.update_context_marker(bufnr)
         buf_state.suppress_save_hook = false
         state.transition(bufnr, "idle")
+        require("agentfile.do").resolve(bufnr, full_agent_text, info)
         return
       end
 
@@ -398,6 +411,14 @@ function M.send(bufnr)
         budget.update_context_marker(bufnr)
         retry_format_error(bufnr, config, agent, buf_state, batch_err)
         return
+      end
+
+      -- @done ends the loop without a final answer, so a waiting Do gives up.
+      for _, call in ipairs(tool_calls) do
+        if call.name == "done" then
+          do_abort(bufnr, "the model ended with @done")
+          break
+        end
       end
 
       budget.update_context_marker(bufnr)
@@ -415,6 +436,7 @@ function M.send(bufnr)
       buf_state.retry_pending = true
       state.transition(bufnr, "idle")
       transcript.show_error(bufnr, err)
+      do_abort(bufnr, "request failed")
     end
   }
 
@@ -468,6 +490,7 @@ function M.cancel(bufnr)
   end
 
   vim.notify("[agentfile] Request cancelled.", vim.log.levels.INFO)
+  do_abort(bufnr, "cancelled")
 end
 
 --- Called on BufWritePost

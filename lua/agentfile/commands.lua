@@ -69,7 +69,7 @@ function M.setup(opts)
     end
   end, { nargs = "*", range = true, complete = "file" })
 
-  -- :[range]AgentfileDo [task] rewrites the range with one model reply (no tools).
+  -- :[range]AgentfileDo [task] sends the range to the chat; the chat's answer replaces it.
   vim.api.nvim_create_user_command("AgentfileDo", function(args)
     do_task.command(args)
   end, { nargs = "*", range = true })
