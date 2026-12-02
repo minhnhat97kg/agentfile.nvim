@@ -5,6 +5,7 @@ local state = require("agentfile.state")
 local render = require("agentfile.render")
 local ui = require("agentfile.ui")
 local ns = render.namespace
+ui.setup({ winbar = false }) -- the meter on [me] is drawn only without our winbar
 
 -- The cursor line is always shown raw, so the cursor rests on a trailing blank
 -- line that no assertion looks at.
@@ -125,7 +126,7 @@ t.run("Closing fence is hidden even when blank lines follow the result", functio
   t.assert_true(has_conceal(buf, 5), "closing fence (row 6) concealed")
   t.assert_eq(has_conceal(buf, 6), false, "blank line after the result stays visible")
   t.assert_true(vim.fn.foldclosed(3) ~= -1, "finished result folded")
-  t.assert_true(render.cache(buf).summary[3]:find("1 lines", 1, true) ~= nil, "count excludes fences and blanks")
+  t.assert_true(render.cache(buf).summary[3]:find("1 line ", 1, true) ~= nil, "count excludes fences and blanks")
 end)
 
 t.run("run_command call shows the complete command with newlines as marker", function()

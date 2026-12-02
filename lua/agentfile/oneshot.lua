@@ -2,6 +2,7 @@
 -- Shared pieces of one-off model requests that have no chat buffer
 -- (:AgentfileSearch): notices, the last chat's header, the
 -- config and host trust gate, and starting/killing a stream.
+local buffers = require("agentfile.buffers")
 local client = require("agentfile.client")
 local config_mod = require("agentfile.config")
 local parser = require("agentfile.parser")
@@ -17,22 +18,10 @@ end
 ---@return string[]
 local function chat_lines()
   local path = require("agentfile").last_chat_path or "chat.agentfile"
-  local full = vim.fn.fnamemodify(path, ":p")
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == full then
-      return vim.api.nvim_buf_get_lines(b, 0, -1, false)
-    end
-  end
-  if vim.fn.filereadable(full) == 1 then
-    return vim.fn.readfile(full)
-  end
+  local buf = buffers.find(path)
+  if buf then return vim.api.nvim_buf_get_lines(buf, 0, -1, false) end
+  if vim.fn.filereadable(path) == 1 then return vim.fn.readfile(path) end
   return {}
-end
-
---- File header of the last used chat.
----@return table
-function M.chat_header()
-  return (parser.parse_frontmatter(chat_lines()))
 end
 
 --- Config for a one-off request, built from the last chat's header. The
@@ -40,7 +29,7 @@ end
 --- included) goes to a host the user has not confirmed.
 ---@return table|nil config, string|nil refusal
 function M.request_config()
-  local header = M.chat_header()
+  local header = parser.parse_frontmatter(chat_lines())
   local config = config_mod.resolve(header)
   if header.host ~= nil and not trust.host_trusted(header.host) then
     return nil, string.format("Host %s is not trusted. Nothing was sent.", tostring(header.host))

@@ -26,7 +26,7 @@ Requires Neovim 0.10+ and [nui.nvim](https://github.com/MunifTanjim/nui.nvim)
    ```markdown
    [me]
    ```
-2. Type your request under `[me]` and save with `:w`. The model replies in an
+2. Type your request under `[me]` and press `<CR>` (or save with `:w`). The model replies in an
    `[agent]` block and may call tools; the next `[me]` block is ready when it is done.
 3. Run `:Agentfile` again to hide the panel. Your text is kept.
 
@@ -60,7 +60,8 @@ and `search`, and only for paths inside the working directory (symlinks resolved
 files excluded). Other tools are refused. It stops after 8 requests. Its final lines
 (`path:line: note`) that point at real lines become the quickfix list; otherwise the list is kept.
 
-In a chat buffer, `]]` and `[[` jump to the next and previous block.
+In a chat buffer `<CR>` sends the message you are in (or folds the block under the cursor), `<C-s>` sends from
+insert mode, `<C-c>` stops the request, `]]` and `[[` jump between blocks, and `g?` lists all keys.
 
 Type `@` in a message to complete a project file name. `@path/to/file` attaches that file's text
 (first 8000 characters, up to 5 files per message) to the request; the chat buffer keeps only the
@@ -220,7 +221,7 @@ Hover a tool name with `K` to see its parameters.
 
 ## Approval, trust and retries
 
-- **Approval**: with `auto_run_tools: false`, dangerous tools open a prompt showing the full command. Only an explicit Allow runs the tool. Deny and dismissing the prompt both reject it. For `edit_file` and `write_file`, a side-by-side diff (current file | proposed text) opens in a new tab while the prompt is up and closes after your choice.
+- **Approval**: with `auto_run_tools: false`, dangerous tools open a prompt showing the full command. Only an explicit Allow runs the tool. Deny and dismissing the prompt both reject it. For `edit_file` and `write_file`, a side-by-side diff (current file | proposed text) opens in a new tab while the prompt is up and closes after your choice. Edits inside the project can also be allowed until your next message; hidden paths, chat files and commands always ask.
 - **Host check**: a header `host:` that differs from your `setup()` host asks before anything is sent. Choosing Yes trusts that host for the session.
 - **auto_run_tools**: a file that sets `auto_run_tools: true` asks once per file for the session. A value set in `setup()` does not ask.
 - **skills**: tools not in the `skills` list are refused by the model's calls.

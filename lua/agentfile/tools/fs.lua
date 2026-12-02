@@ -1,5 +1,6 @@
 -- lua/agentfile/tools/fs.lua
 local truncate = require("agentfile.tools.truncate")
+local buffers = require("agentfile.buffers")
 local confine = require("agentfile.tools.confine")
 
 local M = {}
@@ -9,16 +10,8 @@ local M = {}
 ---@param path string|any
 ---@return number|nil
 local function buffer_for(path)
-  if type(path) ~= "string" or path == "" then return nil end
-  local abs = vim.fn.fnamemodify(path, ":p")
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf)
-      and vim.api.nvim_buf_get_name(buf) == abs
-      and vim.bo[buf].buftype == ""
-      and vim.bo[buf].modifiable == true then
-      return buf
-    end
-  end
+  local buf = buffers.find(path)
+  if buf and vim.bo[buf].buftype == "" and vim.bo[buf].modifiable then return buf end
   return nil
 end
 
@@ -41,6 +34,9 @@ local function read_content(path)
   file:close()
   return content
 end
+
+M.read_content = read_content
+M.buffer_for = buffer_for
 
 --- Split content the way a buffer stores it: no trailing empty line for a
 --- final newline, empty content is an empty list.
@@ -182,6 +178,7 @@ function M.write_file(args, cb, context)
 
   local via_buffer = write_content(path, content)
   if via_buffer == nil then
+    pcall(vim.fn.mkdir, vim.fn.fnamemodify(path, ":p:h"), "p")
     local file = io.open(path, "w")
     if not file then
       return cb(false, "Error: could not write to file " .. path)
@@ -201,8 +198,11 @@ local function plan_edit(args)
   local path = args.path
   local target = args.target
   local replacement = args.replacement
-  if not path or not target or not replacement then
+  if type(path) ~= "string" or type(target) ~= "string" or type(replacement) ~= "string" then
     return nil, "Error: 'path', 'target', and 'replacement' are required for edit_file"
+  end
+  if target == "" then
+    return nil, "Error: 'target' must not be empty"
   end
 
   local content, err = read_content(path)

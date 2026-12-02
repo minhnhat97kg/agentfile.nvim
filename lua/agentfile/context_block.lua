@@ -35,12 +35,13 @@ function M.snapshot(path)
   local abs = vim.fn.fnamemodify(path, ":p")
   local before = ""
   local file = io.open(abs, "r")
-  local existed = file ~= nil
+  local existed = (vim.uv or vim.loop).fs_stat(abs) ~= nil
   if file then
     before = file:read("*all") or ""
     file:close()
   end
-  return { path = abs, rel = vim.fn.fnamemodify(abs, ":."), before = before, existed = existed }
+  return { path = abs, rel = vim.fn.fnamemodify(abs, ":."), before = before, existed = existed,
+    text = require("agentfile.tools.fs").read_content(abs) or before }
 end
 
 --- Added and removed line counts between the snapshot and the file on disk.

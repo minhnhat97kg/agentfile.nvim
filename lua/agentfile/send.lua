@@ -8,7 +8,6 @@ local tools = require("agentfile.tools")
 local markers = require("agentfile.markers")
 local config_mod = require("agentfile.config")
 local agent_config = require("agentfile.agent_config")
-local tool_result = require("agentfile.tool_result")
 local loop = require("agentfile.loop")
 local budget = require("agentfile.budget")
 local transcript = require("agentfile.transcript")
@@ -28,12 +27,6 @@ local build_tools_prompt = budget.build_tools_prompt
 
 local M = {}
 
---- Stop or retry after an invalid/truncated model response.
----@param bufnr number
----@param config table
----@param agent table|nil
----@param buf_state table
----@param reason string
 --- First line outside code fences that starts like a call to a known tool.
 --- Used when no call parsed: such a line is a call the model got wrong, not prose.
 ---@param text string
@@ -59,7 +52,12 @@ local function do_abort(bufnr, reason)
   require("agentfile.do").abort(bufnr, reason)
 end
 
-local function retry_format_error(bufnr, config, agent, buf_state, reason)
+--- Stop or retry after an invalid/truncated model response.
+---@param bufnr number
+---@param agent table|nil
+---@param buf_state table
+---@param reason string
+local function retry_format_error(bufnr, agent, buf_state, reason)
   buf_state.format_errors = (buf_state.format_errors or 0) + 1
   buf_state.last_format_error = reason
   local max_errors = (agent and agent.max_format_errors) or 3
@@ -84,6 +82,78 @@ local function retry_format_error(bufnr, config, agent, buf_state, reason)
       M.send(bufnr)
     end
   end)
+end
+
+--- Request that asks for a summary of the conversation, without the /compact
+--- command itself (the last message).
+---@param blocks table[]
+---@return table[]
+local function compact_messages(blocks)
+  local messages = { {
+    role = "system",
+    content = "You are an expert summarizer. Summarize the key facts, decisions, file modifications, and current context from the conversation so far in concise bullet points. This summary will replace older history to save context.",
+  } }
+  local history = serializer.serialize_messages(blocks)
+  table.remove(history)
+  for _, msg in ipairs(history) do
+    if msg.role ~= "system" then messages[#messages + 1] = msg end
+  end
+  messages[#messages + 1] = {
+    role = "user",
+    content = "Please summarize all essential points of our conversation so far into a concise summary block.",
+  }
+  return messages
+end
+
+--- The summary becomes the whole conversation: the header and any [system] /
+--- [context] blocks stay, the rest is replaced by one [me] block that starts
+--- with the summary. An empty or cut-off summary keeps the history.
+---@param bufnr number
+---@param summary string
+---@param finish_reason string|nil
+local function apply_compact(bufnr, summary, finish_reason)
+  if summary == "" or finish_reason == "length" then
+    vim.notify("[agentfile] /compact: the summary was "
+      .. (summary == "" and "empty" or "cut off by max_tokens") .. "; history kept.", vim.log.levels.WARN)
+    append_block_header(bufnr, markers.format("me"))
+    return
+  end
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local _, end_fm = parser.parse_frontmatter(lines)
+  local out = vim.list_slice(lines, 1, end_fm)
+  for _, b in ipairs(parser.parse_blocks(lines, end_fm + 1)) do
+    if b.kind == "system" or b.kind == "context" then
+      vim.list_extend(out, vim.list_slice(lines, b.start_line, b.end_line))
+    end
+  end
+  vim.list_extend(out, { markers.format("me"), "Summary of the earlier conversation (compacted):", "" })
+  for _, l in ipairs(vim.split(summary, "\n", { plain = true })) do
+    out[#out + 1] = markers.escape_line(l)
+  end
+  vim.list_extend(out, { "", "" })
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, out)
+end
+
+--- Tool calls of a reply, or why the reply is invalid.
+---@param text string
+---@param finish_reason string|nil
+---@return table[] calls, string|nil reason
+local function read_reply(text, finish_reason)
+  if finish_reason == "length" then
+    -- A truncated response may contain half a tool call; never run it.
+    return {}, "response was cut off by max_tokens (finish_reason=length)"
+  end
+  local calls = parser.extract_tool_calls(text, { allow_fenced = true })
+  if #calls > 0 then return calls, nil end
+  if not text:find("%S") then return {}, "model returned an empty response" end
+  local bad = unparsed_call_line(text)
+  if bad then
+    return {}, string.format(
+      "tool call could not be parsed: %s. Write @name({\"key\": \"value\"}) with the closing parenthesis; put long text in a <<'EOF' body.",
+      vim.fn.strcharpart(bad, 0, 80)
+    )
+  end
+  return {}, nil
 end
 
 --- Main send trigger
@@ -124,6 +194,11 @@ function M.send(bufnr)
     buf_state.last_format_error = nil
     buf_state.turn_started_at = (vim.uv or vim.loop).now()
     buf_state.exit_status = nil
+    -- A new message (not a resend) starts a new undo set and ends "allow edits".
+    if not retry then
+      buf_state.undo = {}
+      buf_state.allow_edits = false
+    end
   end
 
   local agent, config_error = agent_config.resolve(config)
@@ -165,20 +240,11 @@ function M.send(bufnr)
           return
         end
 
-        -- Execute user-invoked tool before sending to LLM!
+        -- Run the user's own call before asking the model.
         state.transition(bufnr, "tools_running")
         execute_tool_with_progress(bufnr, pair.tool, function(ok, result)
           if buf_state.cancelled or not vim.api.nvim_buf_is_valid(bufnr) then return end
-          buf_state.suppress_save_hook = true
-          local status = ok and "ok" or "error"
-          append_block_header(bufnr, markers.format("result", { id = pair.id, status = status }))
-
-          local line_count = vim.api.nvim_buf_line_count(bufnr)
-          local result_lines = tool_result.lines(result)
-          vim.api.nvim_buf_set_lines(bufnr, line_count - 1, line_count, false, result_lines)
-          scroll_to_bottom(bufnr)
-          buf_state.suppress_save_hook = false
-
+          transcript.append_result(bufnr, pair.id, ok, result)
           state.transition(bufnr, "idle")
 
           -- Automatically continue to send prompt with tool result included
@@ -191,7 +257,7 @@ function M.send(bufnr)
     end
   end
 
-  local is_compact_request = last_block and last_block.role == "user" and (last_block.content:match("^%s*/compact%s*$") or last_block.content:match("/compact"))
+  local is_compact_request = last_block and last_block.role == "user" and ("\n" .. last_block.content):match("\n%s*/compact%s*$") ~= nil
 
   if agent.enabled and (buf_state.agent_steps or 0) >= agent.max_steps then
     buf_state.exit_status = "limits_exceeded"
@@ -215,30 +281,7 @@ function M.send(bufnr)
 
   local messages
   if is_compact_request then
-    -- Compact flow: instruct the model to produce a concise summary
-    local history_messages = serializer.serialize_messages(blocks, nil, nil)
-    -- Drop the system prompt and the /compact command itself from history
-    local kept = {}
-    for _, msg in ipairs(history_messages) do
-      if msg.role ~= "system" then
-        kept[#kept + 1] = msg
-      end
-    end
-    table.remove(kept)
-
-    messages = {
-      {
-        role = "system",
-        content = "You are an expert summarizer. Summarize the key facts, decisions, file modifications, and current context from the conversation so far in concise bullet points. This summary will replace older history to save context."
-      }
-    }
-    for _, msg in ipairs(kept) do
-      table.insert(messages, msg)
-    end
-    table.insert(messages, {
-      role = "user",
-      content = "Please summarize all essential points of our conversation so far into a concise summary block."
-    })
+    messages = compact_messages(blocks)
   else
     -- Standard turn flow
     local tools_prompt = build_tools_prompt(config)
@@ -262,6 +305,7 @@ function M.send(bufnr)
     end
   end
 
+  scroll_to_bottom(bufnr)
   -- Show the context size of the payload we are about to send.
   buf_state.payload_chars = payload_chars(messages)
   budget.update_context_marker(bufnr)
@@ -274,25 +318,22 @@ function M.send(bufnr)
   buf_state.suppress_save_hook = true
   buf_state.writer = writer
 
+  local function open_section(kind)
+    if current_section == kind then return end
+    current_section = kind
+    writer.close()
+    append_block_header(bufnr, markers.format(kind))
+    writer = create_buffer_writer(bufnr)
+    buf_state.writer = writer
+  end
+
   local callbacks = {
     on_think_chunk = function(chunk)
-      if current_section ~= "think" then
-        current_section = "think"
-        writer.close()
-        append_block_header(bufnr, markers.format("think"))
-        writer = create_buffer_writer(bufnr)
-        buf_state.writer = writer
-      end
+      open_section("think")
       writer.write(chunk)
     end,
     on_agent_chunk = function(chunk)
-      if current_section ~= "agent" then
-        current_section = "agent"
-        writer.close()
-        append_block_header(bufnr, markers.format("agent"))
-        writer = create_buffer_writer(bufnr)
-        buf_state.writer = writer
-      end
+      open_section("agent")
       full_agent_text = full_agent_text .. chunk
       writer.write(chunk)
     end,
@@ -317,31 +358,7 @@ function M.send(bufnr)
       buf_state.active_job = nil
 
       if is_compact_request then
-        local summary = vim.trim(full_agent_text)
-        if summary == "" or info.finish_reason == "length" then
-          -- An empty or cut-off summary would replace the history with nothing useful.
-          vim.notify("[agentfile] /compact: the summary was "
-            .. (summary == "" and "empty" or "cut off by max_tokens") .. "; history kept.", vim.log.levels.WARN)
-          append_block_header(bufnr, markers.format("me"))
-        else
-          -- The summary becomes the whole conversation: the header and any
-          -- [system] / [context] blocks stay, everything else is replaced by one
-          -- [me] block that starts with the summary (so the next turn sees it).
-          local cur = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-          local _, end_fm = parser.parse_frontmatter(cur)
-          local out = vim.list_slice(cur, 1, end_fm)
-          for _, b in ipairs(parser.parse_blocks(cur, end_fm + 1)) do
-            if b.kind == "system" or b.kind == "context" then
-              vim.list_extend(out, vim.list_slice(cur, b.start_line, b.end_line))
-            end
-          end
-          vim.list_extend(out, { markers.format("me"), "Summary of the earlier conversation (compacted):", "" })
-          for _, l in ipairs(vim.split(summary, "\n", { plain = true })) do
-            out[#out + 1] = markers.escape_line(l)
-          end
-          vim.list_extend(out, { "", "" })
-          vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, out)
-        end
+        apply_compact(bufnr, vim.trim(full_agent_text), info.finish_reason)
         scroll_to_bottom(bufnr)
         buf_state.format_errors = 0
         buf_state.exit_status = "completed"
@@ -352,34 +369,20 @@ function M.send(bufnr)
         return
       end
 
-      local tool_calls = {}
-      local reason = nil
-
+      local tool_calls, reason = {}, nil
       if agent.enabled then
-        if info.finish_reason == "length" then
-          -- A truncated response may contain half a tool call; never run it.
-          reason = "response was cut off by max_tokens (finish_reason=length)"
-        else
-          tool_calls = parser.extract_tool_calls(full_agent_text, { allow_fenced = true })
-          if #tool_calls == 0 and full_agent_text:gsub("%s", "") == "" then
-            reason = "model returned an empty response"
-          elseif #tool_calls == 0 then
-            local bad = unparsed_call_line(full_agent_text)
-            if bad then
-              reason = string.format(
-                "tool call could not be parsed: %s. Write @name({\"key\": \"value\"}) with the closing parenthesis; put long text in a <<'EOF' body.",
-                vim.fn.strcharpart(bad, 0, 80)
-              )
-            end
-          end
-        end
+        tool_calls, reason = read_reply(full_agent_text, info.finish_reason)
+      end
+      if not reason then
+        local batch_ok, batch_err = tools.validate_batch(tool_calls)
+        if not batch_ok then reason = batch_err end
       end
 
       if reason then
         buf_state.suppress_save_hook = false
         state.transition(bufnr, "idle")
         budget.update_context_marker(bufnr)
-        retry_format_error(bufnr, config, agent, buf_state, reason)
+        retry_format_error(bufnr, agent, buf_state, reason)
         return
       end
 
@@ -393,7 +396,6 @@ function M.send(bufnr)
         -- Nothing left to run: start a new turn for the user.
         buf_state.exit_status = "completed"
         append_block_header(bufnr, markers.format("me"))
-        scroll_to_bottom(bufnr)
 
         -- Refresh the meter with the response included (it is the context of
         -- the next turn). The latest [me] line carries the suffix.
@@ -401,15 +403,6 @@ function M.send(bufnr)
         buf_state.suppress_save_hook = false
         state.transition(bufnr, "idle")
         require("agentfile.do").resolve(bufnr, full_agent_text, info)
-        return
-      end
-
-      local batch_ok, batch_err = tools.validate_batch(tool_calls)
-      if not batch_ok then
-        buf_state.suppress_save_hook = false
-        state.transition(bufnr, "idle")
-        budget.update_context_marker(bufnr)
-        retry_format_error(bufnr, config, agent, buf_state, batch_err)
         return
       end
 
@@ -442,6 +435,7 @@ function M.cancel(bufnr)
   local had_job = buf_state.active_job ~= nil or buf_state.active_command ~= nil
 
   buf_state.cancelled = true
+  buf_state.allow_edits = false
   buf_state.exit_status = "cancelled"
   -- Cancelling a model request lets the next save resend it once.
   if buf_state.active_job ~= nil then
@@ -491,7 +485,6 @@ function M.on_save(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local should_send = state.should_trigger_send(bufnr, lines)
   if should_send then
-    state.get(bufnr).undo = {} -- a new user turn starts a new undo set
     M.send(bufnr)
   end
 end

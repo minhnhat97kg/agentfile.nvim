@@ -5,7 +5,7 @@ local tools = require("agentfile.tools")
 local tool_result = require("agentfile.tool_result")
 local markers = require("agentfile.markers")
 local loop = require("agentfile.loop")
-local ui = require("agentfile.ui")
+local prompt = require("agentfile.prompt")
 local budget = require("agentfile.budget")
 local transcript = require("agentfile.transcript")
 local context_block = require("agentfile.context_block")
@@ -14,6 +14,7 @@ local append_text_block = transcript.append_text_block
 local ensure_me_block = transcript.ensure_me_block
 local find_result_block = transcript.find_result_block
 local scroll_to_bottom = transcript.scroll_to_bottom
+local confine = require("agentfile.tools.confine")
 local M = {}
 
 --- Execute a tool and, for run_command, stream output into a floating window.
@@ -33,7 +34,7 @@ local function execute_tool_with_progress(bufnr, call, cb, context)
 
   if call.name == "run_command" then
     local summary = tostring(call.args and call.args.command or ""):gsub("[\r\n]+", " "):sub(1, 40)
-    progress = ui.command_progress("agentfile: " .. summary)
+    progress = prompt.command_progress("agentfile: " .. summary)
     buf_state.active_progress = progress
   end
 
@@ -84,6 +85,25 @@ local function skill_enabled(config, name)
   return false
 end
 
+--- Whether "allow edits" may cover this call: a file edit inside the working
+--- directory. Hidden paths (.git hooks, .env, ...) and chat files always ask.
+---@param call table
+---@return boolean
+local function coverable_edit(call)
+  if call.name ~= "edit_file" and call.name ~= "write_file" then return false end
+  local path = call.args and call.args.path
+  local root = (vim.uv or vim.loop).fs_realpath(vim.fn.getcwd())
+  if not root or confine.refuse_path(path, root) then return false end
+  local real = confine.resolve(root .. "/" .. path)
+  for _, p in ipairs({ path, real and real:sub(#root + 2) or "." }) do
+    if p:lower():match("%.agentfile$") then return false end
+    for seg in p:gmatch("[^/\\]+") do
+      if seg:sub(1, 1) == "." and seg ~= "." then return false end
+    end
+  end
+  return true
+end
+
 --- Park a dangerous call behind the approval prompt. Writes a pending [result]
 --- under tool_id (the pair id for user-typed calls), then asks in the UI.
 --- approve_tool runs the call and then calls resume; reject_tool and a
@@ -111,17 +131,20 @@ function M.request_approval(bufnr, call, tool_id, config, resume)
   vim.schedule(function()
     if not vim.api.nvim_buf_is_valid(bufnr) or buf_state.cancelled
       or buf_state.pending_tool ~= pending then return end
-    ui.confirm_tool(call, function(choice, reason)
+    prompt.confirm_tool(call, function(choice, reason)
       if not vim.api.nvim_buf_is_valid(bufnr) or buf_state.cancelled
         or buf_state.pending_tool ~= pending then return end
       if choice == "allow" then
+        M.approve_tool(bufnr)
+      elseif choice == "allow_edits" then
+        buf_state.allow_edits = true
         M.approve_tool(bufnr)
       elseif choice == "reject" then
         M.reject_tool(bufnr, reason)
       else
         M.reject_tool(bufnr)
       end
-    end)
+    end, coverable_edit(call))
   end)
 end
 
@@ -144,16 +167,7 @@ local function run_one_tool(bufnr, config, call, cb)
   -- Model-issued calls outside the chat's skills are refused, never prompted.
   local function record_result(ok, result)
     if buf_state.cancelled or not vim.api.nvim_buf_is_valid(bufnr) then return end
-    buf_state.suppress_save_hook = true
-    local status = ok and "ok" or "error"
-    append_block_header(bufnr, markers.format("result", { id = tool_id, status = status }))
-
-    local line_count = vim.api.nvim_buf_line_count(bufnr)
-    local result_lines = tool_result.lines(result)
-    vim.api.nvim_buf_set_lines(bufnr, line_count - 1, line_count, false, result_lines)
-    scroll_to_bottom(bufnr)
-    buf_state.suppress_save_hook = false
-
+    transcript.append_result(bufnr, tool_id, ok, result)
     cb("continue")
   end
 
@@ -162,7 +176,8 @@ local function run_one_tool(bufnr, config, call, cb)
     return
   end
 
-  if is_dangerous and not auto_run then
+  local edits_allowed = buf_state.allow_edits == true and coverable_edit(call)
+  if is_dangerous and not auto_run and not edits_allowed then
     M.request_approval(bufnr, call, tool_id, config, cb)
     return
   end
@@ -260,6 +275,7 @@ function M.reject_tool(bufnr, reason)
   state.transition(bufnr, "idle")
 end
 
+M.coverable_edit = coverable_edit
 M.execute_tool_with_progress = execute_tool_with_progress
 
 return M

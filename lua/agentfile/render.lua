@@ -24,6 +24,8 @@ local FOLDED = "▸"
 local OPEN = "▾"
 local CHECK = "✓"
 local CROSS = "✗"
+local HINT = "Ask anything · @ file · ⏎ send · g? keys"
+local HINT_SHORT = "Ask anything · g? keys"
 local FOLDTEXT = "v:lua.require'agentfile.render'.foldtext()"
 -- conceal_lines (0.11+) removes a whole line, screen rows included.
 local CONCEAL_LINES = vim.fn.has("nvim-0.11") == 1
@@ -31,6 +33,7 @@ local CONCEAL_LINES = vim.fn.has("nvim-0.11") == 1
 local WIN_KEYS = {
   "conceallevel", "concealcursor", "foldmethod", "foldenable", "foldtext", "foldlevel", "fillchars",
   "linebreak", "breakindent", "breakindentopt",
+  "number", "relativenumber", "signcolumn", "list", "spell", "colorcolumn", "winhighlight",
 }
 
 local HIGHLIGHTS = {
@@ -42,6 +45,9 @@ local HIGHLIGHTS = {
   AgentfileDotError = { link = "DiagnosticError" },
   AgentfileToolName = { link = "Function" },
   AgentfileMuted = { link = "Comment" },
+  AgentfileUser = { link = "CursorLine" }, -- background of your messages
+  AgentfileFold = { link = "Comment" },
+  AgentfileLabel = { bold = true },
   AgentfileSpinner = { link = "DiagnosticInfo" },
 }
 
@@ -263,6 +269,7 @@ local function build(bufnr)
     folds = {},
     headers = {},
     summary = {},
+    summary_chunks = {},
     hidden = {},
     fold_key = "",
     active_row = nil,
@@ -273,13 +280,26 @@ local function build(bufnr)
   }
   local rows = cache.rows
 
-  local function add(row, col, opts)
+  -- `keep`: also drawn on the cursor row, which otherwise shows raw text.
+  local function add(row, col, opts, keep)
     local list = rows[row]
     if not list then
       list = {}
       rows[row] = list
     end
-    list[#list + 1] = { col = col, opts = opts }
+    list[#list + 1] = { col = col, opts = opts, keep = keep }
+  end
+
+  local function line_count_text(n)
+    return n == 1 and "1 line" or (n .. " lines")
+  end
+
+  --- Fold text of a block: highlighted chunks, and the same text plain.
+  local function set_summary(row1, chunks)
+    local plain = {}
+    for i, c in ipairs(chunks) do plain[i] = c[1] end
+    cache.summary_chunks[row1] = chunks
+    cache.summary[row1] = table.concat(plain)
   end
 
   --- Text after a prefix, wrapped to the window width so that no segment is
@@ -417,15 +437,20 @@ local function build(bufnr)
             preview = short(clean(lines[r]):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""), 60)
           end
         end
-        local summary = FOLDED .. " " .. DOT .. " " .. name
+        local chunks = {
+          { FOLDED .. " ", "AgentfileFold" },
+          { DOT .. " ", rs_status.hl },
+          { name, "AgentfileToolName" },
+        }
         if rs_status.word then
-          summary = summary .. " " .. rs_status.word
+          chunks[#chunks + 1] = { " " .. rs_status.word, rs_status.hl }
         end
-        summary = summary .. " · " .. count .. " lines"
+        local tail = " · " .. line_count_text(count)
         if preview ~= "" then
-          summary = summary .. ' · "' .. preview .. '"'
+          tail = tail .. ' · "' .. preview .. '"'
         end
-        cache.summary[b.start_line] = summary
+        chunks[#chunks + 1] = { tail, "AgentfileFold" }
+        set_summary(b.start_line, chunks)
         cache.folds[#cache.folds + 1] = { start = b.start_line, stop = fold_end }
         cache.headers[b.start_line] = true
       end
@@ -450,12 +475,14 @@ local function build(bufnr)
             count = count + 1
           end
         end
-        cache.summary[b.start_line] = FOLDED .. " " .. CIRCLE .. " Thinking · " .. count .. " lines"
+        set_summary(b.start_line, {
+          { FOLDED .. " " .. CIRCLE .. " Thinking · " .. line_count_text(count), "AgentfileFold" },
+        })
         cache.folds[#cache.folds + 1] = { start = b.start_line, stop = fold_end }
         cache.headers[b.start_line] = true
       end
     else
-      head = { { DOT .. " ", KIND_DOT[kind] or "AgentfileDotMuted" }, { KIND_LABEL[kind] or kind } }
+      head = { { DOT .. " ", KIND_DOT[kind] or "AgentfileDotMuted" }, { KIND_LABEL[kind] or kind, "AgentfileLabel" } }
       text = kind == "ask" and clean(b.ask_text or "") or ""
       if text ~= "" then
         add_wrapped(hrow, head, "  " .. text, nil)
@@ -481,6 +508,9 @@ local function build(bufnr)
 
     if kind == "me" then
       last_user = b
+      for r = b.start_line, last_content_line(lines, b.start_line, b.end_line) do
+        add(r - 1, 0, { line_hl_group = "AgentfileUser" }, true)
+      end
     end
   end
 
@@ -514,8 +544,20 @@ local function build(bufnr)
     end
   end
 
-  -- Context meter: the latest [me] line carries a "(context ...)" suffix.
-  if last_user then
+  -- An empty prompt says what can be done there.
+  local tail_block = blocks[#blocks]
+  if tail_block and tail_block.kind == "me" and not BUSY[status] and status ~= "awaiting_approval"
+    and last_content_line(lines, tail_block.start_line, tail_block.end_line) == tail_block.start_line
+    and lines[tail_block.start_line + 1] then
+    add(tail_block.start_line, 0, {
+      virt_text = { { "  " .. (width < 46 and HINT_SHORT or HINT), "AgentfileMuted" } },
+      virt_text_pos = "overlay",
+    }, true)
+  end
+
+  -- Context meter: the latest [me] line carries a "(context ...)" suffix. The
+  -- winbar already shows it, so it is drawn only without our winbar.
+  if last_user and not require("agentfile.ui").has_winbar(bufnr) then
     local line = lines[last_user.start_line] or ""
     local inner = line:match("%(context%s+([^%)]*)%)%s*$") or line:match("%[context%s+([^%]]*)%]%s*$")
     if inner then
@@ -546,8 +588,8 @@ end
 --- Marks of one row. The cursor row shows no overlay; text carried below it
 --- from a hidden call row is kept, except for the cursor's own call row.
 local function apply_row(bufnr, cache, row, skip)
-  if row ~= skip then
-    for _, m in ipairs(cache.rows[row] or {}) do
+  for _, m in ipairs(cache.rows[row] or {}) do
+    if row ~= skip or m.keep then
       set_mark(bufnr, row, m)
     end
   end
@@ -614,6 +656,10 @@ local function put_spinner(bufnr, st)
   end
   local frame = FRAMES[st.spin.frame] or FRAMES[1]
   local label = BUSY_LABEL[state.get(bufnr).status] or "working"
+  local started = state.get(bufnr).turn_started_at
+  if started then
+    label = string.format("%s %ds", label, math.max(0, math.floor((uv.now() - started) / 1000)))
+  end
   local ok, id = pcall(vim.api.nvim_buf_set_extmark, bufnr, ns_spin, cache.active_row, 0, {
     id = st.spin.id,
     virt_text = { { frame .. " " .. label, "AgentfileSpinner" } },
@@ -664,7 +710,10 @@ local function schedule(bufnr)
   if not st.timer then
     st.timer = uv.new_timer()
   end
-  st.timer:stop()
+  -- Throttle, not debounce: steady streaming must not postpone drawing.
+  if st.timer:is_active() then
+    return
+  end
   st.timer:start(DEBOUNCE_MS, 0, vim.schedule_wrap(function() M.render(bufnr) end))
 end
 
@@ -752,20 +801,21 @@ local function on_text(bufnr)
 end
 
 --- Fold text for a folded block. Evaluated by Vim on redraw.
----@return string
+---@return string|table
 function M.foldtext()
   local ok, text = pcall(function()
     local buf = vim.api.nvim_win_get_buf(vim.api.nvim_get_current_win())
     local st = bufs[buf]
     local row = vim.v.foldstart
-    local summary = st and st.cache and st.cache.summary[row]
-    if not summary then
+    local chunks = st and st.cache and st.cache.summary_chunks[row]
+    if not chunks then
       return FOLDED .. " …"
     end
     if st.spin and st.cache.active_row == row - 1 then
-      summary = summary .. "  " .. (FRAMES[st.spin.frame] or FRAMES[1])
+      chunks = vim.list_extend({}, chunks)
+      chunks[#chunks + 1] = { "  " .. (FRAMES[st.spin.frame] or FRAMES[1]), "AgentfileSpinner" }
     end
-    return summary
+    return chunks
   end)
   return ok and text or ""
 end
@@ -788,15 +838,16 @@ function M.toggle_fold(bufnr)
   return true
 end
 
---- fillchars with its fold entry replaced by a space; the rest is kept.
+--- fillchars with its fold and eob entries replaced by a space; the rest is kept.
 ---@param value string
 ---@return string
 local function fold_fillchars(value)
-  value = value or ""
-  if value:find("fold:", 1, true) then
-    return (value:gsub("fold:[^,]*", "fold: "))
+  local out = {}
+  for item in (value or ""):gmatch("[^,]+") do
+    if not item:match("^fold:") and not item:match("^eob:") then out[#out + 1] = item end
   end
-  return value == "" and "fold: " or (value .. ",fold: ")
+  vim.list_extend(out, { "fold: ", "eob: " })
+  return table.concat(out, ",")
 end
 
 --- Windows showing a chat buffer get the chat options; others get theirs back.
@@ -809,8 +860,18 @@ function M.sync_windows()
     if chat then
       if not saved_opts[win] then
         local orig = {}
+        -- A split of a chat window inherits the chat options; take the real
+        -- originals from the window it was split from.
+        local inherited = nil
+        if vim.wo[win].foldtext == FOLDTEXT then
+          _, inherited = next(saved_opts)
+        end
         for _, k in ipairs(WIN_KEYS) do
-          orig[k] = vim.wo[win][k]
+          if inherited then
+            orig[k] = inherited[k]
+          else
+            orig[k] = vim.wo[win][k]
+          end
         end
         saved_opts[win] = orig
         vim.wo[win].conceallevel = 2
@@ -825,6 +886,15 @@ function M.sync_windows()
         vim.wo[win].breakindentopt = "shift:2"
         -- Closed folds are padded with the fold fill character; use a space.
         vim.wo[win].fillchars = fold_fillchars(orig.fillchars)
+        -- A chat is prose: no line numbers, signs, spell marks or whitespace marks.
+        vim.wo[win].number = false
+        vim.wo[win].relativenumber = false
+        vim.wo[win].signcolumn = "no"
+        vim.wo[win].list = false
+        vim.wo[win].spell = false
+        vim.wo[win].colorcolumn = ""
+        vim.wo[win].winhighlight = (orig.winhighlight ~= "" and orig.winhighlight .. "," or "")
+          .. "Folded:AgentfileFold"
         pcall(function() require("agentfile.ui").apply_winbar(win) end)
       end
       local ws = win_folds[win]

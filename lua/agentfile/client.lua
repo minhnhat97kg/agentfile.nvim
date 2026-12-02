@@ -135,6 +135,9 @@ function M.new_stream_parser()
   return self
 end
 
+-- One id per Neovim run, for gateways that need x-opencode-session.
+local RUN_SESSION = string.format("agentfile-%d-%d", vim.fn.getpid(), os.time())
+
 --- Build HTTP headers for a request.
 ---@param config table
 ---@return string[]
@@ -236,13 +239,10 @@ end
 ---@param messages table[]
 ---@param callbacks table # on_think_chunk, on_agent_chunk, on_usage, on_retry, on_complete, on_error
 ---@return table # cancellable job handle
--- One id per Neovim run, for gateways that need x-opencode-session.
-local RUN_SESSION = string.format("agentfile-%d-%d", vim.fn.getpid(), os.time())
-
 function M.stream_chat(config, messages, callbacks)
   callbacks = callbacks or {}
   local host = config.host or BUILTIN.host
-  if (config.session or "") == "" and host:match("^https?://[^/]*opencode%.ai[:/]") then
+  if (config.session or "") == "" and (host:match("^https://opencode%.ai/") or host:match("^https://opencode%.ai$")) then
     config = vim.tbl_extend("force", config, { session = RUN_SESSION })
   end
   -- Normalize endpoint URL

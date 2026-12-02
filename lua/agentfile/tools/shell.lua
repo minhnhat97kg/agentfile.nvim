@@ -46,23 +46,33 @@ local function normalize_env(env)
   return out
 end
 
+--- A process and all its descendants, children first.
+local function tree_pids(pid, out)
+  out = out or {}
+  local kids = vim.fn.systemlist({ "pgrep", "-P", tostring(pid) })
+  for _, kid in ipairs(vim.v.shell_error == 0 and kids or {}) do
+    if tonumber(kid) then tree_pids(tonumber(kid), out) end
+  end
+  out[#out + 1] = pid
+  return out
+end
+
+--- Kill a process and all its descendants (vim.system only kills the shell,
+--- so a child such as `sleep` or a dev server would live on).
+---@param pid number
+---@param sig number
+---@return number[] pids
+function M.kill_tree(pid, sig)
+  local pids = tree_pids(pid)
+  for _, p in ipairs(pids) do pcall(vim.uv.kill, p, sig) end
+  return pids
+end
+
 --- Execute a shell command and return a machine-readable observation.
 ---
 --- The observation always carries the exit code and keeps stderr separate from
 --- stdout. Without an explicit return code a small model cannot tell a failed
 --- command from a noisy successful one.
---- Kill a process and all its descendants (vim.system only kills the shell,
---- so a child such as `sleep` or a dev server would live on).
----@param pid number
----@param sig number
-function M.kill_tree(pid, sig)
-  local kids = vim.fn.systemlist({ "pgrep", "-P", tostring(pid) })
-  for _, kid in ipairs(vim.v.shell_error == 0 and kids or {}) do
-    if tonumber(kid) then M.kill_tree(tonumber(kid), sig) end
-  end
-  pcall(vim.uv.kill, pid, sig)
-end
-
 function M.run_command(args, cb, context)
   local command = args.command
   if type(command) ~= "string" or command == "" then
@@ -179,8 +189,12 @@ function M.run_command(args, cb, context)
     timer:start(timeout_ms, 0, vim.schedule_wrap(function()
       if finished then return end
       timed_out_flag = true
-      M.kill_tree(handle.pid, 15)
-      vim.defer_fn(function() if not finished then M.kill_tree(handle.pid, 9) end end, 2000)
+      local pids = M.kill_tree(handle.pid, 15)
+      -- The same pids: a child that ignored TERM no longer hangs off the shell.
+      vim.defer_fn(function()
+        if finished then return end
+        for _, p in ipairs(pids) do pcall(vim.uv.kill, p, 9) end
+      end, 2000)
     end))
   end
 

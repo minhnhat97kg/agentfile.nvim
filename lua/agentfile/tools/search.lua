@@ -1,23 +1,15 @@
 -- lua/agentfile/tools/search.lua
 local truncate = require("agentfile.tools.truncate")
+local walk = require("agentfile.tools.walk")
 local confine = require("agentfile.tools.confine")
 
 local M = {}
 local uv = vim.uv or vim.loop
 
 local DEFAULT_MAX_RESULTS = 100
+local DEFAULT_MAX_LISTED = 500
 local DEFAULT_MAX_FILES = 2000
 local MAX_FILE_BYTES = 1024 * 1024
-
-local SKIP_DIRS = {
-  [".git"] = true,
-  [".hg"] = true,
-  [".svn"] = true,
-  [".agentfile"] = true,
-  [".venv"] = true,
-  ["venv"] = true,
-  ["node_modules"] = true,
-}
 
 local function normalize_root(path)
   path = type(path) == "string" and path or "."
@@ -37,19 +29,6 @@ local function display_path(path)
   return rel ~= "" and rel or path
 end
 
-local function is_ignored(path, root)
-  local rel = path
-  if path:sub(1, #root) == root then
-    rel = path:sub(#root + 1):gsub("^[/\\]+", "")
-  end
-  for part in rel:gmatch("[^/\\]+") do
-    if SKIP_DIRS[part] or part:sub(1, 1) == "." then
-      return true
-    end
-  end
-  return false
-end
-
 --- Files and directories below root matching pattern. With `confine` (a real
 --- directory), anything resolving outside it, or named .env, is left out.
 local function expand_glob(root, pattern, confine_root)
@@ -57,41 +36,20 @@ local function expand_glob(root, pattern, confine_root)
     return vim.fn.filereadable(root) == 1 and confine.allowed(root, confine_root) and { root } or {}
   end
 
-  pattern = type(pattern) == "string" and pattern or ""
-  if pattern == "" then
-    pattern = "**/*"
-  end
   -- `*.lua` means "any file named *.lua below the root", matching what users
   -- expect from a search tool. Patterns with a slash are used as-is.
-  if not pattern:find("[/\\]", 1) then
+  if not pattern:find("[/\\]") then
     pattern = "**/" .. pattern
   end
+  local ok, matcher = pcall(vim.glob.to_lpeg, pattern)
+  if not ok then return {} end
 
-  -- Walk the tree ourselves: skip ignored and hidden directories without
-  -- entering them and never follow a symlinked directory (globpath would
-  -- walk a link such as ./result into /nix/store and freeze Neovim).
-  local ok_glob, matcher = pcall(vim.glob.to_lpeg, pattern)
-  if not ok_glob then return {} end
-  local matches, visited = {}, 0
-  local function descend(name) -- false stops vim.fs.dir from entering a directory
-    return not (SKIP_DIRS[name] or name:sub(1, 1) == ".")
-  end
-  for rel in vim.fs.dir(root, { depth = 25, skip = descend }) do
-    visited = visited + 1
-    if visited > 50000 then break end
-    if matcher:match(rel) and not rel:find("/%.") and rel:sub(1, 1) ~= "." then
-      matches[#matches + 1] = root .. "/" .. rel
-    end
-  end
   local out = {}
-  for _, path in ipairs(matches) do
-    local full = vim.fs.normalize(path)
-    if not is_ignored(full, root) and confine.allowed(full, confine_root) then
-      local readable = vim.fn.filereadable(full) == 1
-      local directory = vim.fn.isdirectory(full) == 1
-      if readable or directory then
-        out[#out + 1] = full
-      end
+  for _, entry in ipairs(walk.list(root)) do
+    local full = root .. "/" .. entry[1]
+    if matcher:match(entry[1]) and confine.allowed(full, confine_root)
+      and (vim.fn.filereadable(full) == 1 or vim.fn.isdirectory(full) == 1) then
+      out[#out + 1] = full
     end
   end
   table.sort(out)
@@ -130,10 +88,8 @@ end
 
 --- Run ripgrep and return compact `path:line: text` results.
 local function rg_grep(pattern, args, root, cb, context)
-  local max_results = tonumber(args.max_results) or DEFAULT_MAX_RESULTS
-  if max_results < 1 then max_results = 1 end
-  local context_lines = tonumber(args.context_lines) or 0
-  if context_lines < 0 then context_lines = 0 end
+  local max_results = math.max(1, tonumber(args.max_results) or DEFAULT_MAX_RESULTS)
+  local context_lines = math.max(0, tonumber(args.context_lines) or 0)
 
   local cmd = {
     "rg", "--json", "--color", "never",
@@ -154,7 +110,7 @@ local function rg_grep(pattern, args, root, cb, context)
     table.insert(cmd, "-C")
     table.insert(cmd, tostring(context_lines))
   end
-  if type(args.glob) == "string" and args.glob ~= "" then
+  if args.glob then
     table.insert(cmd, "-g")
     table.insert(cmd, args.glob)
   end
@@ -226,11 +182,9 @@ end
 
 --- Fallback search used when ripgrep is not installed.
 local function lua_grep(pattern, args, root, cb, context)
-  local max_results = tonumber(args.max_results) or DEFAULT_MAX_RESULTS
-  if max_results < 1 then max_results = 1 end
-  local context_lines = tonumber(args.context_lines) or 0
-  if context_lines < 0 then context_lines = 0 end
-  local files = expand_glob(root, args.glob, context and context.confine)
+  local max_results = math.max(1, tonumber(args.max_results) or DEFAULT_MAX_RESULTS)
+  local context_lines = math.max(0, tonumber(args.context_lines) or 0)
+  local files = expand_glob(root, args.glob or "**/*", context and context.confine)
   local fixed = args.fixed_strings == true
   local case_sensitive = args.case_sensitive
   if case_sensitive == nil then
@@ -299,93 +253,40 @@ local function lua_grep(pattern, args, root, cb, context)
   cb(true, result_text("Search: " .. pattern .. " in " .. display_path(root), out, footer, context))
 end
 
---- Search file contents recursively.
----@param args table # { pattern, path?, glob?, case_sensitive?, fixed_strings?, context_lines?, max_results?, timeout_ms? }
----@param cb function(success: boolean, result: string)
----@param context? table
-function M.grep(args, cb, context)
-  local pattern = args.pattern
-  if type(pattern) ~= "string" or pattern == "" then
-    return cb(false, "Error: 'pattern' argument is required for grep")
-  end
-  if context and context.confine then
-    local why = confine.refuse_path(args.path or ".", context.confine) or confine.refuse_glob(args.glob)
-    if why then return cb(false, "Error: " .. why) end
-  end
-
-  local root = normalize_root(args.path)
-  if vim.fn.isdirectory(root) == 0 and vim.fn.filereadable(root) == 0 then
-    return cb(false, "Error: search path not found: " .. tostring(args.path))
-  end
-
-  if vim.fn.executable("rg") == 1 then
-    return rg_grep(pattern, args, root, cb, context)
-  end
-  return lua_grep(pattern, args, root, cb, context)
-end
-
---- Find files or directories by glob pattern.
----@param args table # { pattern?, path?, type?, max_results? }
----@param cb function(success: boolean, result: string)
----@param context? table
-function M.glob(args, cb, context)
-  local pattern = type(args.pattern) == "string" and args.pattern or ""
-  if context and context.confine then
-    local why = confine.refuse_path(args.path or ".", context.confine) or confine.refuse_glob(pattern)
-    if why then return cb(false, "Error: " .. why) end
-  end
-  if pattern == "" then
-    pattern = "**/*"
-  end
-
-  local root = normalize_root(args.path)
-  if vim.fn.isdirectory(root) == 0 and vim.fn.filereadable(root) == 0 then
-    return cb(false, "Error: glob path not found: " .. tostring(args.path))
-  end
-
+--- List files or directories matching args.glob.
+local function list_files(args, root, cb, context)
   local kind = args.type or "file"
   if kind ~= "file" and kind ~= "dir" and kind ~= "all" then
     return cb(false, "Error: type must be 'file', 'dir', or 'all'")
   end
-
-  local max_results = tonumber(args.max_results) or 500
-  if max_results < 1 then max_results = 1 end
+  local max_results = math.max(1, tonumber(args.max_results) or DEFAULT_MAX_LISTED)
+  local pattern = args.glob or "**/*"
 
   local out = {}
   for _, path in ipairs(expand_glob(root, pattern, context and context.confine)) do
     local is_dir = vim.fn.isdirectory(path) == 1
-    local include = kind == "all"
-      or (kind == "dir" and is_dir)
-      or (kind == "file" and not is_dir)
-    if include then
+    if kind == "all" or (kind == "dir") == is_dir then
       out[#out + 1] = display_path(path)
     end
-    if #out >= max_results then
-      break
-    end
+    if #out >= max_results then break end
   end
 
-  local truncated = #out >= max_results
-  local header = string.format("Glob: %s in %s (%s)", pattern, display_path(root), kind)
-  local lines = out
-  if #lines == 0 then
-    lines = { "(no matches)" }
-  end
   local footer = string.format("[%d %s%s]", #out, kind == "dir" and "dir(s)" or "file(s)",
-    truncated and ", truncated at " .. max_results or "")
-  cb(true, result_text(header, lines, footer, context))
+    #out >= max_results and ", truncated at " .. max_results or "")
+  if #out == 0 then out = { "(no matches)" } end
+  cb(true, result_text(string.format("Glob: %s in %s (%s)", pattern, display_path(root), kind), out, footer, context))
 end
+
+local KNOWN_ARGS = {
+  pattern = true, glob = true, path = true, type = true, case_sensitive = true,
+  fixed_strings = true, context_lines = true, max_results = true, timeout_ms = true,
+}
 
 --- One tool for both jobs: a non-empty pattern searches file contents (glob
 --- filters files); without a pattern, files matching glob are listed.
 ---@param args table
 ---@param cb function(success: boolean, result: string)
 ---@param context? table
-local KNOWN_ARGS = {
-  pattern = true, glob = true, path = true, type = true, case_sensitive = true,
-  fixed_strings = true, context_lines = true, max_results = true, timeout_ms = true,
-}
-
 function M.search(args, cb, context)
   -- A misspelled key (query, text, ...) must not silently turn into "list every file".
   local unknown = {}
@@ -397,15 +298,24 @@ function M.search(args, cb, context)
     return cb(false, "Error: unknown argument '" .. unknown[1] .. "' for @search. "
       .. 'Use pattern (regex for file contents), glob, path, e.g. @search({"pattern": "login", "glob": "*.lua"}).')
   end
-  if type(args.pattern) == "string" and args.pattern ~= "" then
-    return M.grep(args, cb, context)
+  if context and context.confine then
+    local why = confine.refuse_path(args.path or ".", context.confine) or confine.refuse_glob(args.glob)
+    if why then return cb(false, "Error: " .. why) end
   end
-  return M.glob({
-    pattern = args.glob,
-    path = args.path,
-    type = args.type,
-    max_results = args.max_results,
-  }, cb, context)
+  local root = normalize_root(args.path)
+  if vim.fn.isdirectory(root) == 0 and vim.fn.filereadable(root) == 0 then
+    return cb(false, "Error: search path not found: " .. tostring(args.path))
+  end
+
+  args = vim.tbl_extend("force", args, {})
+  if type(args.glob) ~= "string" or args.glob == "" then args.glob = nil end
+  local pattern = args.pattern
+  if type(pattern) ~= "string" or pattern == "" then
+    return list_files(args, root, cb, context)
+  elseif vim.fn.executable("rg") == 1 then
+    return rg_grep(pattern, args, root, cb, context)
+  end
+  return lua_grep(pattern, args, root, cb, context)
 end
 
 return M

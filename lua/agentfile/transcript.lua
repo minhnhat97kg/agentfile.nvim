@@ -3,6 +3,7 @@
 local parser = require("agentfile.parser")
 local state = require("agentfile.state")
 local markers = require("agentfile.markers")
+local tool_result = require("agentfile.tool_result")
 local budget = require("agentfile.budget")
 local M = {}
 
@@ -46,6 +47,24 @@ local function scroll_to_bottom(bufnr)
   end
 end
 
+--- Windows whose cursor is at the end of the buffer. Only these follow new
+--- text, so reading further up is not interrupted. Call before the edit.
+local function followers(bufnr)
+  local out, count = {}, vim.api.nvim_buf_line_count(bufnr)
+  for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
+    if vim.api.nvim_win_get_cursor(win)[1] >= count - 1 then out[#out + 1] = win end
+  end
+  return out
+end
+
+local function follow(bufnr, wins)
+  local count = vim.api.nvim_buf_line_count(bufnr)
+  local last = vim.api.nvim_buf_get_lines(bufnr, count - 1, count, false)[1] or ""
+  for _, win in ipairs(wins) do
+    pcall(vim.api.nvim_win_set_cursor, win, { count, #last })
+  end
+end
+
 --- Append text to buffer with 30ms flush buffer support
 local function create_buffer_writer(bufnr)
   local queue = ""
@@ -67,10 +86,9 @@ local function create_buffer_writer(bufnr)
     for i = 2, #lines do
       lines[i] = markers.escape_line(lines[i])
     end
+    local wins = followers(bufnr)
     vim.api.nvim_buf_set_lines(bufnr, line_count - 1, line_count, false, lines)
-
-    -- Auto scroll to bottom as chunks stream in
-    scroll_to_bottom(bufnr)
+    follow(bufnr, wins)
   end
 
   timer:start(30, 30, vim.schedule_wrap(flush))
@@ -101,18 +119,29 @@ local function append_block_header(bufnr, header)
   table.insert(to_add, header)
   table.insert(to_add, "")
 
+  local wins = followers(bufnr)
   vim.api.nvim_buf_set_lines(bufnr, line_count, line_count, false, to_add)
-  scroll_to_bottom(bufnr)
+  follow(bufnr, wins)
 end
 
 --- Append a block header followed by text content.
 local function append_text_block(bufnr, header, text)
+  local wins = followers(bufnr)
   append_block_header(bufnr, header)
   if text and text ~= "" then
     local line_count = vim.api.nvim_buf_line_count(bufnr)
     vim.api.nvim_buf_set_lines(bufnr, line_count - 1, line_count, false, vim.split(text, "\n"))
   end
-  scroll_to_bottom(bufnr)
+  follow(bufnr, wins)
+end
+
+--- Append the [result] block of a finished tool call.
+local function append_result(bufnr, id, ok, result)
+  local buf_state = state.get(bufnr)
+  buf_state.suppress_save_hook = true
+  append_text_block(bufnr, markers.format("result", { id = id, status = ok and "ok" or "error" }),
+    table.concat(tool_result.lines(result), "\n"))
+  buf_state.suppress_save_hook = false
 end
 
 --- Ensure the buffer ends with an empty [me] block so the user can retry.
@@ -184,6 +213,7 @@ local function find_result_block(lines, id, status)
   return nil
 end
 
+M.append_result = append_result
 M.literal_text = literal_text
 M.append_chat_lines = append_chat_lines
 M.scroll_to_bottom = scroll_to_bottom

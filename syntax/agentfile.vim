@@ -6,6 +6,9 @@ endif
 runtime! syntax/markdown.vim
 unlet! b:current_syntax
 
+" Plain text such as read_file is not a markdown error.
+silent! syntax clear markdownError
+
 " YAML Frontmatter
 syntax region agentfileHeader start=/^---$/ end=/^---$/ contains=agentfileHeaderKey,agentfileHeaderVal,agentfileComment
 syntax match agentfileHeaderKey /^---/ contained

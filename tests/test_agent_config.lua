@@ -115,7 +115,8 @@ t.run("Tool batches finish before the next model turn, including approval", func
       "---", "agent:", "  max_steps: 2", "---", "[me]", "test a batch",
     })
     agentfile.send(buf)
-    t.assert_true(vim.wait(1000, function()
+    -- Neovim holds a redraw for one second after an error message.
+    t.assert_true(vim.wait(4000, function()
       return answer ~= nil
     end), "batch pauses for approval")
     t.assert_eq(executed, { "read_file:a.go" }, "later calls wait for approval")

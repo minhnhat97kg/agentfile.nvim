@@ -1,5 +1,7 @@
 -- lua/agentfile/paste.lua
 -- Pasted context: files, selections, LSP diagnostics and git diff sent into the chat.
+local buffers = require("agentfile.buffers")
+local context_extra = require("agentfile.context_extra")
 local tool_result = require("agentfile.tool_result")
 local transcript = require("agentfile.transcript")
 local chat = require("agentfile.chat")
@@ -12,11 +14,8 @@ end
 local M = {}
 
 local MAX_SELECTION_LINES = 200
-
 local MAX_CONTEXT_LINES = 200
-
 local MAX_CONTEXT_FILES = 20
-
 local MAX_CONTEXT_BYTES = 512 * 1024
 
 --- Build a fenced snippet for a file/context entry.
@@ -39,18 +38,6 @@ local function make_file_snippet(display, ft, lines, truncated)
   local out = { header, "" }
   vim.list_extend(out, tool_result.context_lines(lines, lang))
   return out
-end
-
---- Find a loaded buffer with the given full path.
----@param full_path string
----@return number|nil
-local function find_buffer_by_name(full_path)
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == full_path then
-      return buf
-    end
-  end
-  return nil
 end
 
 --- Add one or more files as context to the chat buffer.
@@ -77,12 +64,9 @@ function M.add_context(paths)
     if file_count >= MAX_CONTEXT_FILES then
       return
     end
-    if #lines > MAX_CONTEXT_LINES then
-      lines = vim.list_slice(lines, 1, MAX_CONTEXT_LINES)
-      vim.list_extend(snippets, make_file_snippet(display, ft, lines, true))
-    else
-      vim.list_extend(snippets, make_file_snippet(display, ft, lines, false))
-    end
+    local truncated = #lines > MAX_CONTEXT_LINES
+    if truncated then lines = vim.list_slice(lines, 1, MAX_CONTEXT_LINES) end
+    vim.list_extend(snippets, make_file_snippet(display, ft, lines, truncated))
     file_count = file_count + 1
   end
 
@@ -134,7 +118,7 @@ function M.add_context(paths)
           table.insert(skipped, path .. " (larger than 512KB)")
         else
           local lines
-          local src = find_buffer_by_name(full)
+          local src = buffers.find(full)
           if src then
             lines = vim.api.nvim_buf_get_lines(src, 0, -1, false)
           else
@@ -163,14 +147,12 @@ function M.add_context(paths)
   local chat_buf = chat.open(chat_path)
   append_chat_lines(chat_buf, snippets)
 
-  local added = file_count
-
-  local msg = string.format("[agentfile] Added %d file(s) as context.", added)
+  local msg = string.format("[agentfile] Added %d file(s) as context.", file_count)
   if #skipped > 0 then
     msg = msg .. " Skipped: " .. table.concat(skipped, ", ")
   end
   vim.notify(msg, vim.log.levels.INFO)
-  return added
+  return file_count
 end
 
 --- Add the current visual selection to the chat as a fenced snippet.
@@ -200,33 +182,25 @@ function M.send_selection()
   local ft = vim.bo[src_buf].filetype
   local lang = (ft:match("^[^%.]+") or "text")
 
-  local insert_lines = {}
-  table.insert(insert_lines, string.format("File: `%s` (lines %d-%d)", display_name, start_line, end_line))
-  table.insert(insert_lines, "")
+  local insert_lines = { string.format("File: `%s` (lines %d-%d)", display_name, start_line, end_line), "" }
   vim.list_extend(insert_lines, tool_result.context_lines(selected, lang))
 
-  local chat_path = facade().last_chat_path or "chat.agentfile"
-  local chat_buf = chat.open(chat_path)
-  append_chat_lines(chat_buf, insert_lines)
+  append_chat_lines(chat.open(), insert_lines)
 end
 
 --- Ingest LSP diagnostics into chat.
 ---@param bufnr? number
 function M.add_diagnostics(bufnr)
-  local context_extra = require("agentfile.context_extra")
   local text = context_extra.get_diagnostics(bufnr)
-  local chat_buf = chat.open()
-  append_chat_lines(chat_buf, vim.split(text, "\n", { plain = true }))
+  append_chat_lines(chat.open(), vim.split(text, "\n", { plain = true }))
   vim.notify("[agentfile] Added LSP diagnostics to chat.", vim.log.levels.INFO)
 end
 
 --- Ingest Git diff into chat.
 ---@param staged_only? boolean
 function M.add_git_diff(staged_only)
-  local context_extra = require("agentfile.context_extra")
   local text = context_extra.get_git_diff(staged_only)
-  local chat_buf = chat.open()
-  append_chat_lines(chat_buf, vim.split(text, "\n", { plain = true }))
+  append_chat_lines(chat.open(), vim.split(text, "\n", { plain = true }))
   vim.notify("[agentfile] Added Git diff to chat.", vim.log.levels.INFO)
 end
 

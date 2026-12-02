@@ -1,7 +1,7 @@
 -- tests/test_ui_components.lua
 -- Opens the UI components headlessly: approval prompt and progress popup.
 local t = require("tests.minimal_init")
-local ui = require("agentfile.ui")
+local prompt = require("agentfile.prompt")
 local client = require("agentfile.client")
 local agentfile = require("agentfile")
 
@@ -16,7 +16,7 @@ local function float_count()
   return n
 end
 
---- Run ui.confirm_tool with a scripted select answer and input answer.
+--- Run prompt.confirm_tool with a scripted select answer and input answer.
 --- Returns the list of on_choice calls and what the prompts looked like.
 local function run_confirm(select_answer, input_answer)
   local calls, seen = {}, {}
@@ -28,7 +28,7 @@ local function run_confirm(select_answer, input_answer)
     seen.input_prompt = opts.prompt
     cb(input_answer)
   end
-  local ok, err = pcall(ui.confirm_tool, { name = "run_command", args = { command = "make test" } },
+  local ok, err = pcall(prompt.confirm_tool, { name = "run_command", args = { command = "make test" } },
     function(choice, reason) calls[#calls + 1] = { choice = choice, reason = reason } end)
   vim.ui.select, vim.ui.input = real_select, real_input
   if not ok then error(err) end
@@ -113,14 +113,14 @@ t.run("Command progress opens after a delay without taking focus", function()
   local before_win = vim.api.nvim_get_current_win()
   local before_wins = float_count()
 
-  local quick = ui.command_progress("agentfile: quick")
+  local quick = prompt.command_progress("agentfile: quick")
   quick:append("fast")
   quick:close()
   vim.wait(400, function() return false end)
   t.assert_eq(float_count(), before_wins, "a command that finishes early shows nothing")
 
   local before_bufs = #vim.api.nvim_list_bufs()
-  local progress = ui.command_progress("agentfile: test")
+  local progress = prompt.command_progress("agentfile: test")
   progress:append("line one\nline two")
   t.assert_true(vim.wait(1000, function() return float_count() > before_wins end), "popup window opens")
   t.assert_eq(vim.api.nvim_get_current_win(), before_win, "focus stays where it was")
@@ -140,11 +140,10 @@ t.run("Command progress opens after a delay without taking focus", function()
 end)
 
 t.run("Approval shows a side-by-side diff for edit_file and closes it", function()
-  local ui = require("agentfile.ui")
   local path = vim.fn.tempname()
   vim.fn.writefile({ "one", "two", "three" }, path)
   local tabs = #vim.api.nvim_list_tabpages()
-  local close = ui.open_diff({ name = "edit_file", args = { path = path, target = "two", replacement = "TWO" } })
+  local close = prompt.open_diff({ name = "edit_file", args = { path = path, target = "two", replacement = "TWO" } })
   t.assert_eq(#vim.api.nvim_list_tabpages(), tabs + 1, "diff opens in its own tab")
   local wins = vim.api.nvim_tabpage_list_wins(0)
   t.assert_eq(#wins, 2, "two windows")
@@ -152,7 +151,7 @@ t.run("Approval shows a side-by-side diff for edit_file and closes it", function
   t.assert_eq(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(wins[2]), 0, -1, false)[2], "TWO", "right side is proposed text")
   close()
   t.assert_eq(#vim.api.nvim_list_tabpages(), tabs, "diff tab closed")
-  t.assert_eq(type(ui.open_diff({ name = "run_command", args = { command = "ls" } })), "function", "other tools get a no-op")
+  t.assert_eq(type(prompt.open_diff({ name = "run_command", args = { command = "ls" } })), "function", "other tools get a no-op")
   vim.fn.delete(path)
 end)
 
@@ -219,6 +218,53 @@ t.run("@path attaches a project file to the request only", function()
   t.assert_eq((function() local m = serializer.serialize_messages(blocks); return m[#m].content end)(), "see @a.lua", "hash path stays literal")
   vim.cmd("cd " .. vim.fn.fnameescape(old))
   vim.fn.delete(dir, "rf")
+end)
+
+t.run("Opening the @ menu types nothing by itself", function()
+  local buf = vim.api.nvim_create_buf(false, true)
+  require("agentfile.file_ref").attach(buf)
+  t.assert_true(vim.bo[buf].completeopt:find("noinsert", 1, true) ~= nil, "noinsert set on the chat buffer")
+end)
+
+t.run("The walk skips nested hidden and vendored directories and links", function()
+  local dir = vim.fn.tempname()
+  for _, d in ipairs({ "/a/node_modules/x", "/a/.hid", "/a/ok" }) do vim.fn.mkdir(dir .. d, "p") end
+  for _, f in ipairs({ "/a/node_modules/x/n.lua", "/a/.hid/h.lua", "/a/ok/y.lua" }) do vim.fn.writefile({ "" }, dir .. f) end
+  vim.uv.fs_symlink(dir .. "/a", dir .. "/link")
+  local seen = {}
+  for _, e in ipairs(require("agentfile.tools.walk").list(dir)) do seen[e[1]] = true end
+  t.assert_true(seen["a/ok/y.lua"] == true, "normal nested file listed")
+  t.assert_eq(seen["a/node_modules/x/n.lua"], nil, "nested node_modules skipped")
+  t.assert_eq(seen["a/.hid/h.lua"], nil, "nested hidden directory skipped")
+  t.assert_eq(seen["link/ok/y.lua"], nil, "link not followed")
+  vim.fn.delete(dir, "rf")
+end)
+
+t.run("Allow-edits covers only plain project files", function()
+  local ok = require("agentfile.approval").coverable_edit
+  local function edit(path) return ok({ name = "write_file", args = { path = path, content = "" } }) end
+  t.assert_true(edit("lua/new_file.lua"), "project file")
+  t.assert_eq(edit(".git/hooks/pre-commit"), false, "hidden path asks")
+  t.assert_eq(edit("../x"), false, "outside asks")
+  t.assert_eq(edit("/etc/hosts"), false, "absolute asks")
+  t.assert_eq(edit("chat.agentfile"), false, "chat file asks")
+  t.assert_eq(edit(nil), false, "no path asks")
+  t.assert_eq(ok({ name = "run_command", args = { command = "ls" } }), false, "commands always ask")
+end)
+
+t.run("A malformed edit call still opens the prompt", function()
+  t.assert_eq(type(prompt.open_diff({ name = "edit_file", args = { path = "README.md", target = "", replacement = "" } })), "function", "empty target")
+  t.assert_eq(type(prompt.open_diff({ name = "edit_file", args = { path = "README.md", target = {}, replacement = 1 } })), "function", "wrong types")
+end)
+
+t.run("A timed-out command leaves no child behind", function()
+  local pidfile, done = vim.fn.tempname(), nil
+  require("agentfile.tools").execute("run_command", {
+    command = "sleep 30 & echo $! > " .. pidfile .. "; wait", timeout_ms = 300,
+  }, function(ok) done = { ok = ok } end)
+  t.assert_true(vim.wait(5000, function() return done ~= nil end), "command returned")
+  local pid = tonumber(vim.fn.readfile(pidfile)[1])
+  t.assert_true(vim.wait(2000, function() return vim.uv.kill(pid, 0) ~= 0 end), "child is gone")
 end)
 
 t.run("]] and [[ jump between block markers", function()

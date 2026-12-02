@@ -1,5 +1,6 @@
 -- lua/agentfile/chat.lua
 -- Chat file lifecycle: template, opening and attaching buffers.
+local buffers = require("agentfile.buffers")
 local markers = require("agentfile.markers")
 local budget = require("agentfile.budget")
 
@@ -51,16 +52,7 @@ function M.open(path)
   path = path or facade().last_chat_path or "chat.agentfile"
   facade().last_chat_path = path
 
-  local target_full = vim.fn.fnamemodify(path, ":p")
-  local target_buf = nil
-
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == target_full then
-      target_buf = buf
-      break
-    end
-  end
-
+  local target_buf = buffers.find(path)
   if target_buf then
     local win = vim.fn.bufwinid(target_buf)
     if win ~= -1 then
@@ -90,8 +82,29 @@ end
 --- Toggle side-panel chat window.
 ---@param path? string
 function M.toggle(path)
-  local ui = require("agentfile.ui")
-  ui.toggle_chat(path)
+  require("agentfile.ui").toggle_chat(path)
+end
+
+--- Pick a chat file below the working directory, newest first.
+function M.history()
+  local files = {}
+  for _, entry in ipairs(require("agentfile.tools.walk").list(vim.fn.getcwd())) do
+    if entry[1]:match("%.agentfile$") then files[#files + 1] = entry[1] end
+  end
+  if #files == 0 then
+    return vim.notify("[agentfile] No .agentfile chats found here.", vim.log.levels.INFO)
+  end
+  table.sort(files, function(a, b) return vim.fn.getftime(a) > vim.fn.getftime(b) end)
+  vim.ui.select(files, { prompt = "Agentfile chat" }, function(choice)
+    if not choice then return end
+    local buf = buffers.find(choice)
+    local win = buf and vim.fn.bufwinid(buf) or -1
+    if win ~= -1 then
+      vim.api.nvim_set_current_win(win)
+    else
+      M.toggle(choice)
+    end
+  end)
 end
 
 M.attach_agentfile_buffer = attach_agentfile_buffer
