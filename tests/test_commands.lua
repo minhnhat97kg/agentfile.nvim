@@ -7,7 +7,7 @@ agentfile.setup({})
 
 local REMOVED_COMMANDS = {
   "AgentfileToggle", "AgentfileNew", "AgentfileSessions", "AgentfileBranch", "AgentfileDiag",
-  "AgentfileGitDiff", "AgentfileSelection", "AgentfileContext", "AgentfileUndo", "AgentfileDiff",
+  "AgentfileGitDiff", "AgentfileSelection", "AgentfileContext", "AgentfileDiff",
   "AgentfileSend", "AgentfileCancel", "AgentfileApprove", "AgentfileReject", "AgentfileExport",
   "AgentfileMemory",
 }
@@ -17,6 +17,7 @@ t.run("Only Agentfile, AgentfileAdd and AgentfileStop remain", function()
   t.assert_true(cmds.Agentfile ~= nil, ":Agentfile exists")
   t.assert_true(cmds.AgentfileAdd ~= nil, ":AgentfileAdd exists")
   t.assert_true(cmds.AgentfileStop ~= nil, ":AgentfileStop exists")
+  t.assert_true(cmds.AgentfileUndo ~= nil, ":AgentfileUndo exists")
   for _, name in ipairs(REMOVED_COMMANDS) do
     t.assert_true(cmds[name] == nil, name .. " is removed")
   end

@@ -43,6 +43,7 @@ in visual mode and run `:AgentfileAdd`.
 | `:[range]AgentfileDo [task]` | none | Send the lines to the chat as a turn; its final answer replaces them (no save) |
 | `:AgentfileSearch [question]` | none | Let the model search the project; its hits go to the quickfix list |
 | `:AgentfileStop` | `<leader>ax` | Cancel the running request or command |
+| `:AgentfileUndo` | | Restore the files the agent wrote or edited since your last message (a file you changed since is left alone) |
 
 `:AgentfileDo` works on the selected lines (or the current line) of a regular file, up to 200 lines.
 Without a task it asks for one. The selection is sent to the last chat as one turn, with the task, the

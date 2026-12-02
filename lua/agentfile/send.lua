@@ -490,6 +490,7 @@ function M.on_save(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local should_send = state.should_trigger_send(bufnr, lines)
   if should_send then
+    state.get(bufnr).undo = {} -- a new user turn starts a new undo set
     M.send(bufnr)
   end
 end

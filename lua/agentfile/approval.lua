@@ -45,6 +45,7 @@ local function execute_tool_with_progress(bufnr, call, cb, context)
       end
     end
     if ok and snap and not buf_state.cancelled then
+      require("agentfile.undo").record(buf_state, snap)
       local added, removed = context_block.finish_change(snap)
       if added and context_block.record_file_change(bufnr, snap.rel, added, removed, context and context.id) then
         budget.update_context_marker(bufnr)

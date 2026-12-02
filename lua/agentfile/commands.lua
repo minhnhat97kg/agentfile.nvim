@@ -79,6 +79,11 @@ function M.setup(opts)
     project_search.command(args)
   end, { nargs = "*" })
 
+  -- :AgentfileUndo restores the files the agent changed since your last message.
+  vim.api.nvim_create_user_command("AgentfileUndo", function()
+    require("agentfile.undo").run(vim.api.nvim_get_current_buf())
+  end, {})
+
   vim.api.nvim_create_user_command("AgentfileStop", function()
     local buf = vim.api.nvim_get_current_buf()
     do_task.cancel(buf)

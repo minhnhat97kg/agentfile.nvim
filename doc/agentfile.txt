@@ -48,6 +48,10 @@ CONTENTS                                                    *agentfile-contents*
     the quickfix list; if none are valid, the list is kept and the answer is
     shown. One search at a time.
 
+:AgentfileUndo                                                    *:AgentfileUndo*
+    Restore the files write_file/edit_file changed since your last message.
+    A file you changed afterwards is left alone and reported.
+
 :AgentfileStop                                                    *:AgentfileStop*
     Cancel the running model request or command, the :AgentfileDo request in
     the current buffer, and the :AgentfileSearch. Keymap: <leader>ax

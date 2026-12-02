@@ -31,6 +31,7 @@ function M.reset(bufnr)
     pending_tool = nil,
     cancelled = false,
     tool_counter = 0,
+    undo = {}, -- file changes of the current user turn, oldest first
     agent_steps = 0,
     -- Response quality / telemetry
     format_errors = 0,
