@@ -156,8 +156,8 @@ local function run_calls(rec, calls, i)
 
   local call = calls[i]
   local label = "@" .. tostring(call.name)
-  local target = type(call.args) == "table" and (call.args.path or call.args.pattern or call.args.glob) or nil
-  notify(string.format("search: %s%s", label, target and (" " .. clip(tostring(target), 60)) or ""))
+  local shown = type(call.args) == "table" and next(call.args) ~= nil and vim.json.encode(call.args) or "(no arguments)"
+  notify(string.format("search: %s %s", label, clip(shown, 80)))
 
   local answered = false
   local function got(text)

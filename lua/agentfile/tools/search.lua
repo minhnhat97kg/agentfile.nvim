@@ -370,7 +370,22 @@ end
 ---@param args table
 ---@param cb function(success: boolean, result: string)
 ---@param context? table
+local KNOWN_ARGS = {
+  pattern = true, glob = true, path = true, type = true, case_sensitive = true,
+  fixed_strings = true, context_lines = true, max_results = true, timeout_ms = true,
+}
+
 function M.search(args, cb, context)
+  -- A misspelled key (query, text, ...) must not silently turn into "list every file".
+  local unknown = {}
+  for key in pairs(args) do
+    if not KNOWN_ARGS[key] then unknown[#unknown + 1] = tostring(key) end
+  end
+  if #unknown > 0 then
+    table.sort(unknown)
+    return cb(false, "Error: unknown argument '" .. unknown[1] .. "' for @search. "
+      .. 'Use pattern (regex for file contents), glob, path, e.g. @search({"pattern": "login", "glob": "*.lua"}).')
+  end
   if type(args.pattern) == "string" and args.pattern ~= "" then
     return M.grep(args, cb, context)
   end
