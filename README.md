@@ -212,7 +212,7 @@ Hover a tool name with `K` to see its parameters.
 
 ## Approval, trust and retries
 
-- **Approval**: with `auto_run_tools: false`, dangerous tools open a prompt showing the full command. Only an explicit Allow runs the tool. Deny and dismissing the prompt both reject it.
+- **Approval**: with `auto_run_tools: false`, dangerous tools open a prompt showing the full command. Only an explicit Allow runs the tool. Deny and dismissing the prompt both reject it. For `edit_file` and `write_file`, a side-by-side diff (current file | proposed text) opens in a new tab while the prompt is up and closes after your choice.
 - **Host check**: a header `host:` that differs from your `setup()` host asks before anything is sent. Choosing Yes trusts that host for the session.
 - **auto_run_tools**: a file that sets `auto_run_tools: true` asks once per file for the session. A value set in `setup()` does not ask.
 - **skills**: tools not in the `skills` list are refused by the model's calls.

@@ -524,6 +524,42 @@ local function ask_summary(call)
   return string.format("Allow @%s?", name)
 end
 
+--- Side-by-side diff (current file | proposed text) in a new tab for a
+--- write_file/edit_file call. Returns a function that closes it again; a call
+--- with nothing to compare returns a no-op.
+---@param call table
+---@return fun()
+function M.open_diff(call)
+  local old, new = require("agentfile.tools.fs").preview(call.name, call.args)
+  if old == nil or new == nil or old == new then return function() end end
+  local origin = vim.api.nvim_get_current_tabpage()
+  local ft = vim.filetype.match({ filename = call.args.path }) or ""
+  local ok = pcall(function()
+    vim.cmd("tabnew")
+    local function scratch(text, name)
+      local buf = vim.api.nvim_get_current_buf()
+      vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = "nofile", "wipe", false
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n", { plain = true }))
+      vim.bo[buf].filetype = ft
+      pcall(vim.api.nvim_buf_set_name, buf, name)
+      vim.bo[buf].modifiable = false
+      vim.cmd("diffthis")
+    end
+    scratch(old, "agentfile://current/" .. call.args.path)
+    vim.cmd("vertical rightbelow new")
+    scratch(new, "agentfile://proposed/" .. call.args.path)
+  end)
+  local tab = vim.api.nvim_get_current_tabpage()
+  return function()
+    if ok and tab ~= origin and vim.api.nvim_tabpage_is_valid(tab) then
+      pcall(function()
+        vim.api.nvim_set_current_tabpage(tab)
+        vim.cmd("tabclose")
+      end)
+    end
+  end
+end
+
 --- Ask before a model tool call runs. Choices: "allow", "deny" (also dismissing
 --- the prompt), or "reject" with an optional reason. Exactly one choice is
 --- passed to on_choice; the caller owns the stale checks.
@@ -531,7 +567,9 @@ end
 ---@param on_choice fun(choice: string, reason?: string)
 function M.confirm_tool(call, on_choice)
   local items = { "Deny", "Allow", "Reject with reason" }
+  local close_diff = M.open_diff(call)
   vim.ui.select(items, { prompt = "Agentfile: " .. ask_summary(call) }, function(choice)
+    close_diff()
     if choice == "Allow" then
       on_choice("allow")
     elseif choice == "Reject with reason" then

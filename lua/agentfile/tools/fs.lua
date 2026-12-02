@@ -195,17 +195,19 @@ function M.write_file(args, cb, context)
   cb(true, "Successfully wrote " .. tostring(#content) .. " bytes to " .. path)
 end
 
-function M.edit_file(args, cb, context)
+--- The file text an edit_file call would produce.
+---@return string|nil old, string|nil new_or_err
+local function plan_edit(args)
   local path = args.path
   local target = args.target
   local replacement = args.replacement
   if not path or not target or not replacement then
-    return cb(false, "Error: 'path', 'target', and 'replacement' are required for edit_file")
+    return nil, "Error: 'path', 'target', and 'replacement' are required for edit_file"
   end
 
   local content, err = read_content(path)
   if content == nil then
-    return cb(false, "Error: could not open file " .. path .. ": " .. tostring(err))
+    return nil, "Error: could not open file " .. path .. ": " .. tostring(err)
   end
 
   if not content:find(target, 1, true) then
@@ -215,7 +217,7 @@ function M.edit_file(args, cb, context)
     if n then
       msg = msg .. string.format(" Closest line %d: %s", n, line:sub(1, 120))
     end
-    return cb(false, msg)
+    return nil, msg
   end
 
   -- Count occurrences so an ambiguous target cannot silently edit the wrong place.
@@ -231,21 +233,21 @@ function M.edit_file(args, cb, context)
   local new_content
   if args.replace_all == true then
     if count == 0 then
-      return cb(false, "Error: target string not found in " .. path)
+      return nil, "Error: target string not found in " .. path
     end
     local pattern = target:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
     new_content = content:gsub(pattern, function() return replacement end)
   elseif count > 1 then
     local occurrence = tonumber(args.occurrence)
     if not occurrence then
-      return cb(false, string.format(
+      return nil, string.format(
         "Error: target appears %d times in %s. Include more surrounding context to make it unique, "
           .. "pass \"occurrence\": <1..%d>, or use write_file.",
         count, path, count
-      ))
+      )
     end
     if occurrence < 1 or occurrence > count or occurrence ~= math.floor(occurrence) then
-      return cb(false, string.format("Error: occurrence must be an integer between 1 and %d", count))
+      return nil, string.format("Error: occurrence must be an integer between 1 and %d", count)
     end
     local s, e
     local seen = 0
@@ -262,6 +264,26 @@ function M.edit_file(args, cb, context)
     local s, e = content:find(target, 1, true)
     new_content = content:sub(1, s - 1) .. replacement .. content:sub(e + 1)
   end
+
+  return content, new_content
+end
+
+--- Old and new text of a write_file/edit_file call, for the approval diff.
+---@return string|nil old, string|nil new
+function M.preview(name, args)
+  if type(args) ~= "table" or type(args.path) ~= "string" then return nil end
+  if name == "edit_file" then
+    local old, new = plan_edit(args)
+    return old, new
+  elseif name == "write_file" and type(args.content) == "string" then
+    return read_content(args.path) or "", args.content
+  end
+end
+
+function M.edit_file(args, cb, context)
+  local path = args.path
+  local content, new_content = plan_edit(args)
+  if content == nil then return cb(false, new_content) end
 
   local via_buffer = write_content(path, new_content)
   if via_buffer == nil then
