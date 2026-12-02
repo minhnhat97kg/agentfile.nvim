@@ -34,6 +34,23 @@ local M = {}
 ---@param agent table|nil
 ---@param buf_state table
 ---@param reason string
+--- First line outside code fences that starts like a call to a known tool.
+--- Used when no call parsed: such a line is a call the model got wrong, not prose.
+---@param text string
+---@return string|nil
+local function unparsed_call_line(text)
+  local in_fence = false
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    if line:match("^%s*```") then
+      in_fence = not in_fence
+    elseif not in_fence then
+      local name = line:match("^%s*@([a-z][a-z0-9_]*)")
+      if name and tools.get(name) then return vim.trim(line) end
+    end
+  end
+  return nil
+end
+
 local function retry_format_error(bufnr, config, agent, buf_state, reason)
   buf_state.format_errors = (buf_state.format_errors or 0) + 1
   buf_state.last_format_error = reason
@@ -315,6 +332,14 @@ function M.send(bufnr)
           tool_calls = parser.extract_tool_calls(full_agent_text, { allow_fenced = true })
           if #tool_calls == 0 and full_agent_text:gsub("%s", "") == "" then
             reason = "model returned an empty response"
+          elseif #tool_calls == 0 then
+            local bad = unparsed_call_line(full_agent_text)
+            if bad then
+              reason = string.format(
+                "tool call could not be parsed: %s. Write @name({\"key\": \"value\"}) with the closing parenthesis; put long text in a <<'EOF' body.",
+                vim.fn.strcharpart(bad, 0, 80)
+              )
+            end
           end
         end
       end

@@ -303,3 +303,38 @@ t.run("Multiple mutating tools in one turn are rejected", function()
   client.stream_chat, tools.execute = stream, execute
   if not ok then error(err) end
 end)
+
+t.run("A malformed tool call is reported back to the model, prose that names a tool is not", function()
+  local client = require("agentfile.client")
+  local stream = client.stream_chat
+  local function run(first_reply)
+    local requests, second_system = 0, nil
+    client.stream_chat = function(_, messages, callbacks)
+      requests = requests + 1
+      if requests == 1 then
+        callbacks.on_agent_chunk(first_reply)
+      else
+        second_system = messages[1].content
+        callbacks.on_agent_chunk("ok")
+      end
+      callbacks.on_complete({ finish_reason = "stop" })
+    end
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      "---", "agent:", "  max_steps: 4", "  max_format_errors: 3", "---", "[me]", "edit it",
+    })
+    agentfile.send(buf)
+    vim.wait(500, function() return requests == 2 end)
+    return requests, second_system
+  end
+  local ok, err = pcall(function()
+    local n, sys = run('@read_file {"path": "a.txt"')
+    t.assert_eq(n, 2, "bad call triggers one retry")
+    t.assert_true(sys:find("could not be parsed", 1, true) ~= nil, "model told the call was unparsable")
+    local n2 = run("Use @read_file to look at a file, it is handy.")
+    t.assert_eq(n2, 1, "prose mentioning a tool is a final answer")
+  end)
+  client.stream_chat = stream
+  if not ok then error(err) end
+end)
