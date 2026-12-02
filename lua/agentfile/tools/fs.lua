@@ -72,7 +72,7 @@ local function write_content(path, content)
   local state = require("agentfile.state").get(buf)
   local was_suppressed = state.suppress_save_hook
   state.suppress_save_hook = true
-  local ok = vim.fn.bufsave(buf) == 0
+  local ok = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("silent write") end)
   state.suppress_save_hook = was_suppressed
   return ok
 end

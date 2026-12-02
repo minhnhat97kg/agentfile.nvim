@@ -291,19 +291,20 @@ function M.stream_chat(config, messages, callbacks)
     if idle_limit_ms <= 0 then return end
     if not job.idle_timer then
       job.idle_timer = (vim.uv or vim.loop).new_timer()
-      job.idle_timer:start(idle_limit_ms, 0, vim.schedule_wrap(function()
-        if job.cancelled or job.finished then return end
-        stop_idle()
-        job.cancelled = true
-        if job.current then pcall(job.current.kill, job.current, 9) end
-        finish_error(string.format(
-          "model stream stalled: no data for %ds from %s",
-          idle_limit_s, host
-        ))
-      end))
-    else
-      job.idle_timer:restart(idle_limit_ms)
     end
+    -- Starting a timer again re-arms it (libuv timers have no restart()).
+    job.idle_timer:stop()
+    job.idle_timer:start(idle_limit_ms, 0, vim.schedule_wrap(function()
+      if job.cancelled or job.finished then return end
+      stop_idle()
+      -- Report first: finish_error ignores a job that is already cancelled.
+      finish_error(string.format(
+        "model stream stalled: no data for %ds from %s",
+        idle_limit_s, host
+      ))
+      job.cancelled = true
+      if job.current then pcall(job.current.kill, job.current, 9) end
+    end))
   end
 
   local function run(attempt)

@@ -170,13 +170,14 @@ t.run("A stalled model stream is killed after the idle limit", function()
   -- Accepts the connection, sends one SSE line, then goes silent forever.
   local server = uv.new_tcp()
   server:bind("127.0.0.1", 0)
-  server:listen()
-  local port = server:getsockname()[2]
   local clients = {}
-  server:on("connection", function(c)
+  server:listen(16, function()
+    local c = uv.new_tcp()
+    server:accept(c)
     clients[#clients + 1] = c
-    c:write('data: {"choices":[{"delta":{"content":"hel"}}]}\n')
+    c:write('HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {"choices":[{"delta":{"content":"hel"}}]}\n\n')
   end)
+  local port = server:getsockname().port
 
   local done, err_msg = false, nil
   client.stream_chat({
