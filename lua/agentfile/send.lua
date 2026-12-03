@@ -44,7 +44,7 @@ local function unparsed_call_line(text)
   return nil
 end
 
---- A :AgentfileDo waiting on this chat ends here without a final answer. Loaded
+--- A :Agentfile do waiting on this chat ends here without a final answer. Loaded
 --- lazily: agentfile.do is a sibling module that must not be required first here.
 ---@param bufnr number
 ---@param reason string
@@ -199,6 +199,17 @@ function M.send(bufnr)
       buf_state.undo = {}
       buf_state.allow_edits = false
     end
+    -- An ask or do turn (set by do.lua for this send only) belongs to its message:
+    -- resending the same message keeps it, any other message ends it.
+    local message
+    for _, b in ipairs(blocks) do
+      if b.role == "user" and b.content ~= "" then message = b.content end
+    end
+    if buf_state.next_turn_mode or message ~= buf_state.turn_message then
+      buf_state.turn_mode = buf_state.next_turn_mode
+      buf_state.next_turn_mode = nil
+      buf_state.turn_message = message
+    end
   end
 
   local agent, config_error = agent_config.resolve(config)
@@ -228,6 +239,13 @@ function M.send(bufnr)
     local pairs = parser.pair_tools_and_results(blocks)
     for _, pair in ipairs(pairs) do
       if pair.block_index == #blocks and not pair.result then
+        -- A task or question that starts with a tool call must not write in an ask or do turn.
+        local refused = approval.turn_refusal(buf_state, pair.tool.name)
+        if refused then
+          transcript.append_result(bufnr, pair.id, false, refused)
+          vim.schedule(function() M.send(bufnr) end)
+          return
+        end
         -- A dangerous call typed in a [me] block needs the same approval as a
         -- model call. Its pending result uses the pair id, so later saves see it
         -- as answered and never run it twice.

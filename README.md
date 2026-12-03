@@ -30,32 +30,41 @@ Requires Neovim 0.10+ and [nui.nvim](https://github.com/MunifTanjim/nui.nvim)
    `[agent]` block and may call tools; the next `[me]` block is ready when it is done.
 3. Run `:Agentfile` again to hide the panel. Your text is kept.
 
-Add context before asking: `:AgentfileAdd` (current file), `:AgentfileAdd lua/x.lua docs/*.md`,
-`:AgentfileAdd diff` or `:AgentfileAdd diff staged`, `:AgentfileAdd diag`, or select lines
-in visual mode and run `:AgentfileAdd`.
+Add context before asking: `:Agentfile add` (current file), `:Agentfile add lua/x.lua docs/*.md`,
+`:Agentfile add diff` or `:Agentfile add diff staged`, `:Agentfile add diag`, or select lines
+in visual mode and run `:Agentfile add`.
 
 ## Commands and keymaps
 
+Everything is one command, `:Agentfile`, with a subcommand. Any other word gives a warning and sends nothing.
+
 | Command | Keymap | Does |
 |---|---|---|
-| `:Agentfile [file]` | `<leader>at` | Toggle the chat side panel |
-| `:AgentfileAdd [diff [staged] \| diag \| files...]` | `<leader>aa` (normal: current file, visual: selection) | Add context to the chat |
-| `:[range]AgentfileDo [task]` | none | Send the lines to the chat as a turn; its final answer replaces them (no save) |
-| `:AgentfileSearch [question]` | none | Let the model search the project; its hits go to the quickfix list |
-| `:AgentfileStop` | `<leader>ax` | Cancel the running request or command |
-| `:AgentfileHistory` | | Pick a `*.agentfile` chat below the working directory (newest first) |
-| `:AgentfileUndo` | | Restore the files the agent wrote or edited since your last message (a file you changed since is left alone) |
+| `:Agentfile` | `<leader>at` | Toggle the chat side panel |
+| `:Agentfile open [file]` | | Show a chat file, or pick one below the working directory (newest first) when no file is given. It never hides the chat |
+| `:Agentfile add [diff [staged] \| diag \| files...]` | `<leader>aa` (normal: current file, visual: selection) | Add context to the chat |
+| `:[range]Agentfile ask [question]` | none | Ask a question about the code; the reply is plain text and never changes files |
+| `:[range]Agentfile do [task]` | none | Send the lines to the chat as a turn; a reply that is one code block replaces them (no save) |
+| `:Agentfile search [question]` | none | Let the model search the project; its hits go to the quickfix list |
+| `:Agentfile stop` | `<leader>ax` | Cancel the running request or command |
+| `:Agentfile undo` | | Restore the files the agent wrote or edited since your last message (a file you changed since is left alone) |
 
-`:AgentfileDo` works on the selected lines (or the current line) of a regular file, up to 200 lines.
+`:Agentfile do` works on the selected lines (or the current line) of a regular file, up to 200 lines.
 Without a task it asks for one. The selection is sent to the last chat as one turn, with the task, the
 file name and the line numbers, so the chat's normal agent loop runs it: its history, tools, approval
-and trust prompt. The lines stay in the file as a highlighted placeholder until that turn ends with a
-plain final answer. The answer then replaces exactly those lines in one undoable change (`u` undoes
-it), and the file is not saved. A failed request, a `:AgentfileStop`, a cut-off answer or a turn that
-ends without an answer changes nothing. If the lines changed while waiting, the answer goes to the
-unnamed register instead. The chat keeps the exchange, so later turns still have that context.
+and trust prompt. The lines stay in the file as a highlighted placeholder until that turn ends. Only a
+reply that is exactly one code block replaces them, in one undoable change (`u` undoes it), and the file
+is not saved. Any other reply (prose, text around the fence, a cut-off answer) leaves the lines unchanged
+and the reply stays in the chat. A failed request or a `:Agentfile stop` changes nothing either. If the
+lines changed while waiting, the answer goes to the unnamed register instead. The chat keeps the
+exchange, so later turns still have that context.
 
-`:AgentfileSearch` runs without a chat buffer and only reads: the model may call `read_file`
+`:Agentfile ask` sends a question to the chat. With a range, the selected lines go with it as context,
+as for `do`; the buffer may be read-only. The turn is answer-only: write, edit and command tools are
+refused in it whatever `auto_run_tools` says, and a question that starts with such a call is refused
+too. Nothing waits in the file.
+
+`:Agentfile search` runs without a chat buffer and only reads: the model may call `read_file`
 and `search`, and only for paths inside the working directory (symlinks resolved, `.env`
 files excluded). Other tools are refused. It stops after 8 requests. Its final lines
 (`path:line: note`) that point at real lines become the quickfix list; otherwise the list is kept.

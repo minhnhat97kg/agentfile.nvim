@@ -1,8 +1,11 @@
 :Agentfile	agentfile.txt	/*:Agentfile*
-:AgentfileAdd	agentfile.txt	/*:AgentfileAdd*
-:AgentfileDo	agentfile.txt	/*:AgentfileDo*
-:AgentfileSearch	agentfile.txt	/*:AgentfileSearch*
-:AgentfileStop	agentfile.txt	/*:AgentfileStop*
+:Agentfile-add	agentfile.txt	/*:Agentfile-add*
+:Agentfile-ask	agentfile.txt	/*:Agentfile-ask*
+:Agentfile-do	agentfile.txt	/*:Agentfile-do*
+:Agentfile-open	agentfile.txt	/*:Agentfile-open*
+:Agentfile-search	agentfile.txt	/*:Agentfile-search*
+:Agentfile-stop	agentfile.txt	/*:Agentfile-stop*
+:Agentfile-undo	agentfile.txt	/*:Agentfile-undo*
 agentfile-chat	agentfile.txt	/*agentfile-chat*
 agentfile-commands	agentfile.txt	/*agentfile-commands*
 agentfile-config	agentfile.txt	/*agentfile-config*

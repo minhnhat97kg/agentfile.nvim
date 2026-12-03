@@ -13,11 +13,15 @@ CONTENTS                                                    *agentfile-contents*
 ==============================================================================
 1. COMMANDS                                                 *agentfile-commands*
 
-:Agentfile [file]                                                  *:Agentfile*
-    Toggle the chat side panel for [file] (default chat.agentfile). Hiding the
-    panel keeps unsaved changes. Keymap: <leader>at
+:Agentfile                                                         *:Agentfile*
+    Toggle the chat side panel for chat.agentfile. Hiding the panel keeps
+    unsaved changes. Keymap: <leader>at
 
-:AgentfileAdd [diff [staged] | diag | files...]                   *:AgentfileAdd*
+:Agentfile open [file]                                       *:Agentfile-open*
+    Show a chat file. Without [file], pick one below the working directory,
+    newest first. This command never hides a chat that is visible.
+
+:Agentfile add [diff [staged] | diag | files...]              *:Agentfile-add*
     Add context to the chat:
       no args         the current buffer (unsaved text included)
       files / globs   each file, up to 20 files and 200 lines each
@@ -26,35 +30,47 @@ CONTENTS                                                    *agentfile-contents*
       with a range    the selected lines as a fenced snippet
     Keymaps: <leader>aa (normal: current file, visual: selection)
 
-:[range]AgentfileDo [task]                                        *:AgentfileDo*
+:[range]Agentfile ask [question]                             *:Agentfile-ask*
+    Send a question to the chat as one turn (asked with vim.ui.input when
+    [question] is omitted). With a range, the lines go with it as context,
+    as for do; the buffer may be read-only. Refused while the chat is busy or
+    a do waits on it. The turn is answer-only: write_file, edit_file and
+    run_command are refused in it, also with auto_run_tools, and so is a
+    question that starts with such a call. Nothing is written into the file.
+
+:[range]Agentfile do [task]                                    *:Agentfile-do*
     Send the lines in [range] (default: current line, at most 200 lines) and
     [task] (asked with vim.ui.input when omitted) to the chat as one [me]
     block, and run the chat normally: its history, tools, approval and host
     trust prompt apply. The lines stay in the file as a highlighted
-    placeholder; when the chat turn ends with a plain answer, that answer
-    replaces them (one undo step, the file is not saved). Regular files only,
+    placeholder. When the turn ends with a reply that is exactly one code
+    block, its lines replace them (one undo step, the file is not saved).
+    Any other reply leaves them unchanged and stays in the chat. In a do
+    turn the write, edit and command tools are refused. Regular files only,
     not chat buffers; the chat must be idle. If the selected lines changed
     while waiting, the answer is left in the unnamed register. An error,
-    :AgentfileStop or a turn that ends without an answer leaves the lines as
+    :Agentfile stop or a turn that ends without an answer leaves the lines as
     they were.
 
-:AgentfileSearch [question]                                   *:AgentfileSearch*
+:Agentfile search [question]                                *:Agentfile-search*
     Ask the model to find places in the project (asked with vim.ui.input when
     [question] is omitted). Config and the trust prompt come from the last
-    chat's header, as for :AgentfileDo. The model may only call read_file
-    and search, and only on paths inside the working directory
-    (symlinks resolved; .env files never). Other tools are refused. At most 8
-    requests. Its final lines "path:line: note" that point at real lines fill
-    the quickfix list; if none are valid, the list is kept and the answer is
-    shown. One search at a time.
+    chat's header, as for do. The model may only call read_file and search,
+    and only on paths inside the working directory (symlinks resolved; .env
+    files never). Other tools are refused. At most 8 requests. Its final
+    lines "path:line: note" that point at real lines fill the quickfix list;
+    if none are valid, the list is kept and the answer is shown. One search
+    at a time.
 
-:AgentfileUndo                                                    *:AgentfileUndo*
+:Agentfile undo                                               *:Agentfile-undo*
     Restore the files write_file/edit_file changed since your last message.
     A file you changed afterwards is left alone and reported.
 
-:AgentfileStop                                                    *:AgentfileStop*
-    Cancel the running model request or command, the :AgentfileDo request in
-    the current buffer, and the :AgentfileSearch. Keymap: <leader>ax
+:Agentfile stop                                               *:Agentfile-stop*
+    Cancel the running model request or command, the do request in the
+    current buffer, and the search. Keymap: <leader>ax
+
+Any other word after :Agentfile gives a warning and sends nothing.
 
 ==============================================================================
 2. CHAT FILE                                                    *agentfile-chat*

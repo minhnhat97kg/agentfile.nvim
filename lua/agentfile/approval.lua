@@ -148,6 +148,19 @@ function M.request_approval(bufnr, call, tool_id, config, resume)
   end)
 end
 
+--- Why a tool may not run in this chat turn, or nil. An ask or do turn never
+--- writes or runs commands, whoever wrote the call and whatever auto_run says.
+---@param buf_state table
+---@param name string
+---@return string|nil
+function M.turn_refusal(buf_state, name)
+  if not buf_state.turn_mode or not tools.is_dangerous(name) then return nil end
+  if buf_state.turn_mode == "ask" then
+    return string.format("@%s is blocked: this request is a question. Answer it in plain text.", name)
+  end
+  return string.format("@%s is blocked: reply with only one code block holding the new lines.", name)
+end
+
 --- Run a single tool call: approval gate, skill gate, or execution.
 --- Calls cb("continue") when the batch may go on. A dangerous call waiting for
 --- approval, or a dismissed prompt, never calls cb, so the batch stops there.
@@ -173,6 +186,12 @@ local function run_one_tool(bufnr, config, call, cb)
 
   if not skill_enabled(config, call.name) then
     record_result(false, string.format("Tool @%s is not enabled in this chat's skills.", call.name))
+    return
+  end
+
+  local refused = M.turn_refusal(buf_state, call.name)
+  if refused then
+    record_result(false, refused)
     return
   end
 

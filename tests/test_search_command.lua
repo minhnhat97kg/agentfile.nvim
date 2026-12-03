@@ -1,5 +1,5 @@
 -- tests/test_search_command.lua
--- :AgentfileSearch: the unattended tool loop, quickfix parsing, the read-only
+-- :Agentfile search: the unattended tool loop, quickfix parsing, the read-only
 -- tool allowlist, path confinement (for both ripgrep and the Lua fallback),
 -- the request limit, cancel, and the host trust gate. Temp dirs only.
 local t = require("tests.minimal_init")

@@ -1,5 +1,5 @@
 -- lua/agentfile/tools/confine.lua
--- Path rules for tools that run without a user in the loop (:AgentfileSearch).
+-- Path rules for tools that run without a user in the loop (:Agentfile search).
 -- Such a run passes context.confine = the real working directory. Every path a
 -- tool reads or reports must then resolve (symlinks included) to inside that
 -- directory, and no .env file may be read, listed or matched.

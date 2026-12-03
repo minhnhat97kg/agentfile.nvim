@@ -1,6 +1,6 @@
 -- lua/agentfile/oneshot.lua
 -- Shared pieces of one-off model requests that have no chat buffer
--- (:AgentfileSearch): notices, the last chat's header, the
+-- (:Agentfile search): notices, the last chat's header, the
 -- config and host trust gate, and starting/killing a stream.
 local buffers = require("agentfile.buffers")
 local client = require("agentfile.client")

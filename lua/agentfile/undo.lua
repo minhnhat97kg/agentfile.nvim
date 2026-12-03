@@ -1,5 +1,5 @@
 -- lua/agentfile/undo.lua
--- :AgentfileUndo. Each successful write_file/edit_file records the file's text
+-- :Agentfile undo. Each successful write_file/edit_file records the file's text
 -- before and after; undo puts the "before" back, newest change first. A file
 -- you changed since the agent did is left alone and reported.
 local buffers = require("agentfile.buffers")

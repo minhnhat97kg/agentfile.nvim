@@ -1,5 +1,5 @@
 -- lua/agentfile/tools/walk.lua
--- Directory walk shared by search, the @file menu and :AgentfileHistory. Hidden
+-- Directory walk shared by search, the @file menu and :Agentfile open. Hidden
 -- and vendored directories are not entered at any depth, and a symlinked
 -- directory is never followed (./result may point into /nix/store).
 local M = {}

@@ -16,8 +16,8 @@ local KEYS = {
   { "@", "attach a project file" },
   { "K", "help for the tool under the cursor" },
   { "/compact", "replace the chat with a summary" },
-  { ":AgentfileUndo", "undo the agent's file changes" },
-  { ":AgentfileHistory", "open another chat" },
+  { ":Agentfile undo", "undo the agent's file changes" },
+  { ":Agentfile open", "open another chat" },
 }
 
 --- Floating list of the chat keys.

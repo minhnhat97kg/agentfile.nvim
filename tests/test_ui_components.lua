@@ -155,7 +155,7 @@ t.run("Approval shows a side-by-side diff for edit_file and closes it", function
   vim.fn.delete(path)
 end)
 
-t.run("AgentfileUndo restores edited files and removes created ones", function()
+t.run("Agentfile undo restores edited files and removes created ones", function()
   local state = require("agentfile.state")
   local tools = require("agentfile.tools")
   local undo = require("agentfile.undo")

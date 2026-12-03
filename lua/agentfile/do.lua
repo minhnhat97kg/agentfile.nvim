@@ -1,10 +1,12 @@
 -- lua/agentfile/do.lua
--- :AgentfileDo: sends the selected lines to the chat as one [me] block and leaves
+-- :Agentfile do sends the selected lines to the chat as one [me] block and leaves
 -- them in the file as a highlighted placeholder. The chat runs its normal agent
--- loop (history, tools, approval, trust gate). When that turn ends with a plain
--- final answer, the answer replaces the placeholder lines. Nothing is applied on
--- error, cancel, a cut-off answer or a turn that ends without an answer. The file
--- is never saved.
+-- loop (history, tools, approval, trust gate). When that turn ends with a reply
+-- that is one code block, its lines replace the placeholder; any other reply
+-- leaves them. Nothing is applied on error, cancel, a cut-off answer or a turn
+-- that ends without an answer. The file is never saved.
+-- :Agentfile ask sends a question to the chat, with the selection as context when
+-- ranged. Its turn is answer-only: approval.lua refuses write and run tools in it.
 local tool_result = require("agentfile.tool_result")
 local markers = require("agentfile.markers")
 local transcript = require("agentfile.transcript")
@@ -20,9 +22,10 @@ local FRAMES = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 local CHAT_FILETYPES = {
   agentfile = true, ["agentfile.md"] = true, ["agentfile.markdown"] = true, ["markdown.agentfile"] = true,
 }
-local INSTRUCTION = "For this request only: reply with just the new text for these lines (no explanation, "
-  .. "no code fence, no line numbers). You may read files with tools first. "
-  .. "Later messages are normal chat; answer them in plain text."
+local INSTRUCTION = "For this request only: reply with only one code block holding the new text of these lines "
+  .. "(no text outside it, no line numbers). You may read files with tools first; do not call tools that edit "
+  .. "or run. If the request does not ask for a change, answer in plain text instead. Later messages are normal chat."
+local ASK_INSTRUCTION = "For this request only: answer in plain text; do not change files or run commands."
 
 vim.api.nvim_set_hl(0, PENDING_HL, { default = true, link = "DiffChange" })
 
@@ -36,15 +39,17 @@ local function is_chat(buf)
     or CHAT_FILETYPES[vim.bo[buf].filetype] == true
 end
 
---- Why a buffer cannot be edited this way, or nil when it can.
+--- Why a buffer cannot be the source of a request, or nil. `edits` is true for
+--- do, which replaces lines and so needs a modifiable buffer; ask only reads.
 ---@param buf number
+---@param edits boolean
 ---@return string|nil
-local function refusal(buf)
+local function refusal(buf, edits)
   if not vim.api.nvim_buf_is_valid(buf) then return "the buffer is not valid" end
   if is_chat(buf) then return "does not work in a chat buffer; use the chat to send requests" end
   if vim.bo[buf].buftype ~= "" then return "only works in regular file buffers" end
   if vim.api.nvim_buf_get_name(buf) == "" then return "needs a buffer with a file name" end
-  if not vim.bo[buf].modifiable then return "needs a modifiable buffer" end
+  if edits and not vim.bo[buf].modifiable then return "needs a modifiable buffer" end
   return nil
 end
 
@@ -57,40 +62,12 @@ local function pending_for_source(buf)
   return nil
 end
 
---- The loaded chat buffer for a chat path, or nil when it is not loaded.
---- Both names are resolved: a buffer's name holds the real path (macOS /var is
---- /private/var).
----@param path string
----@return number|nil
-local function loaded_chat(path)
-  local full = vim.fn.resolve(vim.fn.fnamemodify(path, ":p"))
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(b) and vim.fn.resolve(vim.api.nvim_buf_get_name(b)) == full then return b end
-  end
-  return nil
-end
-
---- Why a range cannot be sent now, or nil when it can.
----@param buf number
----@param line1 number
----@param line2 number
+--- Why the chat cannot take a new request now, or nil.
 ---@return string|nil
-local function block_reason(buf, line1, line2)
-  local why = refusal(buf)
-  if why then return ":AgentfileDo " .. why end
-  if pending_for_source(buf) then
-    return "A :AgentfileDo request is already running in this buffer. :AgentfileStop cancels it."
-  end
-  if line1 < 1 or line2 < line1 or line2 > vim.api.nvim_buf_line_count(buf) then
-    return "Invalid line range."
-  end
-  if line2 - line1 + 1 > MAX_LINES then
-    return string.format(":AgentfileDo sends at most %d lines; this range has %d. Select fewer.",
-      MAX_LINES, line2 - line1 + 1)
-  end
-  local known = loaded_chat(require("agentfile").last_chat_path or "chat.agentfile")
+local function chat_reason()
+  local known = require("agentfile.buffers").find(require("agentfile").last_chat_path or "chat.agentfile")
   if known and pending[known] then
-    return "Another :AgentfileDo is already waiting for this chat. :AgentfileStop cancels it."
+    return "Another :Agentfile do is already waiting for this chat. :Agentfile stop cancels it."
   end
   if known then
     local status = state.get(known).status
@@ -99,6 +76,30 @@ local function block_reason(buf, line1, line2)
     end
   end
   return nil
+end
+
+--- Why a range cannot be sent now, or nil when it can. `cmd` names the command
+--- in notices; `edits` is true for do (see refusal).
+---@param cmd string
+---@param buf number
+---@param line1 number
+---@param line2 number
+---@param edits boolean
+---@return string|nil
+local function block_reason(cmd, buf, line1, line2, edits)
+  local why = refusal(buf, edits)
+  if why then return cmd .. " " .. why end
+  if edits and pending_for_source(buf) then
+    return "A :Agentfile do request is already running in this buffer. :Agentfile stop cancels it."
+  end
+  if line1 < 1 or line2 < line1 or line2 > vim.api.nvim_buf_line_count(buf) then
+    return "Invalid line range."
+  end
+  if line2 - line1 + 1 > MAX_LINES then
+    return string.format("%s sends at most %d lines; this range has %d. Select fewer.",
+      cmd, MAX_LINES, line2 - line1 + 1)
+  end
+  return chat_reason()
 end
 
 local function stop_timer(rec)
@@ -168,34 +169,38 @@ local function trim_blank(lines)
   return lines
 end
 
---- Answer text as replacement lines: one surrounding code fence is removed when
---- the whole answer is wrapped in one. Indentation is kept.
+--- The new lines when the whole answer is one code block, else nil. An empty
+--- answer gives {}. The block opens with a fence of 3+ backticks (it may name a
+--- language) and closes with a bare fence at least as long. A bare fence of that
+--- length or longer in between ends the block early, so the answer is not one
+--- block. A longer outer fence may hold ``` lines. Indentation is kept.
 ---@param text string
----@return string[]
-local function clean_answer(text)
+---@return string[]|nil
+local function code_block(text)
   local lines = trim_blank(vim.split(text, "\n", { plain = true }))
-  if #lines >= 2 then
-    local open = lines[1]:match("^%s*(`+)[^`]*$")
-    local close = lines[#lines]:match("^%s*(`+)%s*$")
-    if open and close and #open >= 3 and #close >= #open then
-      table.remove(lines)
-      table.remove(lines, 1)
-      trim_blank(lines)
-    end
+  if #lines == 0 then return {} end
+  if #lines < 2 then return nil end
+  local open = lines[1]:match("^%s*(`+)[^`]*$")
+  local close = lines[#lines]:match("^%s*(`+)%s*$")
+  if not open or not close or #open < 3 or #close < #open then return nil end
+  for i = 2, #lines - 1 do
+    local fence = lines[i]:match("^%s*(`+)%s*$")
+    if fence and #fence >= #open then return nil end
   end
-  return lines
+  return trim_blank(vim.list_slice(lines, 2, #lines - 1))
 end
 
 --- The [me] block sent to the chat: the task, where the lines are, the lines in
---- the literal context envelope (as :AgentfileAdd sends a selection), and the
+--- the literal context envelope (as :Agentfile add sends a selection), and the
 --- instruction for the reply.
 ---@param src_buf number
 ---@param line1 number
 ---@param line2 number
 ---@param task string
 ---@param selected string[]
+---@param instruction string
 ---@return string[]
-local function chat_block(src_buf, line1, line2, task, selected)
+local function chat_block(src_buf, line1, line2, task, selected, instruction)
   local display = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(src_buf), ":.")
   local lang = (vim.bo[src_buf].filetype:match("^[^%.]+") or "text")
   local out = {
@@ -205,8 +210,18 @@ local function chat_block(src_buf, line1, line2, task, selected)
   }
   vim.list_extend(out, tool_result.context_lines(selected, lang))
   out[#out + 1] = ""
-  out[#out + 1] = INSTRUCTION
+  out[#out + 1] = instruction
   return out
+end
+
+--- Start the chat's turn in a mode ("do" or "ask"). The mode is set only for
+--- this send: send.lua copies it into the turn, and approval.lua reads it there.
+---@param chat_buf number
+---@param mode string
+local function send_turn(chat_buf, mode)
+  state.get(chat_buf).next_turn_mode = mode
+  require("agentfile").send(chat_buf)
+  state.get(chat_buf).next_turn_mode = nil
 end
 
 --- Mark the selection (anchors for the later replace), highlight it, and show
@@ -236,7 +251,7 @@ end
 ---@param line2 number
 ---@param task string
 function M.start(buf, line1, line2, task)
-  local why = block_reason(buf, line1, line2)
+  local why = block_reason(":Agentfile do", buf, line1, line2, true)
   if why then
     notify(why, vim.log.levels.WARN)
     return
@@ -244,7 +259,7 @@ function M.start(buf, line1, line2, task)
 
   local selected = vim.api.nvim_buf_get_lines(buf, line1 - 1, line2, false)
   local chat_buf = chat.open(require("agentfile").last_chat_path or "chat.agentfile")
-  transcript.append_chat_lines(chat_buf, chat_block(buf, line1, line2, task, selected))
+  transcript.append_chat_lines(chat_buf, chat_block(buf, line1, line2, task, selected, INSTRUCTION))
 
   local rec = { src_buf = buf, chat_buf = chat_buf, original = selected, frame = 0, done = false }
   start_placeholder(rec, line1, line2)
@@ -262,20 +277,20 @@ function M.start(buf, line1, line2, task)
   rec.timer:start(100, 100, vim.schedule_wrap(function() tick(rec) end))
 
   pending[chat_buf] = rec
-  notify(string.format("sent lines %d-%d to the chat; its final answer replaces them.", line1, line2))
-  require("agentfile").send(chat_buf)
+  notify(string.format("sent lines %d-%d to the chat; a code block reply replaces them.", line1, line2))
+  send_turn(chat_buf, "do")
   -- The chat did not start a request (trust gate declined, or it refused the turn).
   if pending[chat_buf] == rec and state.get(chat_buf).status == "idle" then
     M.abort(chat_buf, "the chat did not start a request")
   end
 end
 
---- User command entry: :[range]AgentfileDo [task]. Without a range, the current line.
+--- User command entry: :[range]Agentfile do [task]. Without a range, the current line.
 ---@param args table # nvim user command args (line1, line2, args)
 function M.command(args)
   local buf = vim.api.nvim_get_current_buf()
   local line1, line2 = math.min(args.line1, args.line2), math.max(args.line1, args.line2)
-  local why = block_reason(buf, line1, line2)
+  local why = block_reason(":Agentfile do", buf, line1, line2, true)
   if why then
     notify(why, vim.log.levels.WARN)
     return
@@ -293,6 +308,62 @@ function M.command(args)
   end
 end
 
+--- Send a question as an "ask" turn. With a range, the selection goes with it
+--- as context, as for do. No pending record and no placeholder: the answer is
+--- only read in the chat.
+---@param buf number
+---@param ranged boolean
+---@param line1 number
+---@param line2 number
+---@param question string
+local function send_ask(buf, ranged, line1, line2, question)
+  local chat_buf = chat.open(require("agentfile").last_chat_path or "chat.agentfile")
+  local block
+  if ranged then
+    local selected = vim.api.nvim_buf_get_lines(buf, line1 - 1, line2, false)
+    block = chat_block(buf, line1, line2, question, selected, ASK_INSTRUCTION)
+  else
+    block = { markers.escape_line(question), "", ASK_INSTRUCTION }
+  end
+  transcript.append_chat_lines(chat_buf, block)
+  send_turn(chat_buf, "ask")
+end
+
+--- User command entry: :[range]Agentfile ask [question]. Refused when the chat
+--- is busy or a do waits on it. Asks with vim.ui.input when there is no text.
+---@param args table # nvim user command args (range, line1, line2, args)
+function M.ask(args)
+  local buf = vim.api.nvim_get_current_buf()
+  local ranged = (args.range or 0) > 0
+  local line1, line2 = math.min(args.line1, args.line2), math.max(args.line1, args.line2)
+  local function reason()
+    if ranged then return block_reason(":Agentfile ask", buf, line1, line2, false) end
+    return chat_reason()
+  end
+  local why = reason()
+  if why then
+    notify(why, vim.log.levels.WARN)
+    return
+  end
+  local function go(text)
+    text = vim.trim(text or "")
+    if text == "" then return end
+    -- The chat may have become busy while the question was typed.
+    local later = reason()
+    if later then
+      notify(later, vim.log.levels.WARN)
+      return
+    end
+    send_ask(buf, ranged, line1, line2, text)
+  end
+  local question = vim.trim(args.args or "")
+  if question ~= "" then
+    go(question)
+  else
+    vim.ui.input({ prompt = "Agentfile question: " }, go)
+  end
+end
+
 --- Called by the chat (send.lua) when a turn ends with a plain final answer and
 --- no tool calls. A cheap no-op when no Do waits on this chat.
 ---@param chat_buf number
@@ -305,7 +376,12 @@ function M.resolve(chat_buf, text, info)
     notify("the answer was cut off (max_tokens); nothing was applied.", vim.log.levels.WARN)
     return finish(rec)
   end
-  local lines = clean_answer(text or "")
+  -- Only a reply that is one code block changes the file; any other reply stays in the chat.
+  local lines = code_block(text or "")
+  if lines == nil then
+    notify("answered in the chat; the lines were not changed.")
+    return finish(rec)
+  end
   if #lines == 0 then
     notify("the answer was empty; nothing was applied.", vim.log.levels.WARN)
     return finish(rec)
@@ -333,7 +409,7 @@ function M.abort(chat_buf, reason)
     vim.log.levels.WARN)
 end
 
---- :AgentfileStop in the source buffer: abort its pending Do and cancel the chat's
+--- :Agentfile stop in the source buffer: abort its pending Do and cancel the chat's
 --- running turn. The abort notice is printed once; the chat cancel finds nothing
 --- left to report. Returns false when no Do is pending for buf.
 ---@param buf number

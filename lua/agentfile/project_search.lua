@@ -1,5 +1,5 @@
 -- lua/agentfile/project_search.lua
--- :AgentfileSearch <question>. A small unattended loop with no chat buffer: the
+-- :Agentfile search <question>. A small unattended loop with no chat buffer: the
 -- model may only read files and search, all confined to the
 -- working directory (tools/confine.lua). Its final lines, "path:line: note",
 -- become the quickfix list.
@@ -129,7 +129,7 @@ local function refusal_for(call)
   local builtin = ALLOWED[name]
   local spec = builtin and tools.get(name)
   if not spec or spec.is_dangerous ~= false or spec.run ~= builtin then
-    return "Error: @" .. tostring(name) .. " is not available in :AgentfileSearch. "
+    return "Error: @" .. tostring(name) .. " is not available in :Agentfile search. "
       .. "Only @read_file and @search can run here."
   end
   if type(call.args) ~= "table" then
@@ -227,7 +227,7 @@ end
 ---@param question string
 function M.start(question)
   if current then
-    notify("A :AgentfileSearch is already running. :AgentfileStop cancels it.", WARN)
+    notify("A :Agentfile search is already running. :Agentfile stop cancels it.", WARN)
     return
   end
   local root = uv.fs_realpath(vim.fn.getcwd())
@@ -257,7 +257,7 @@ function M.start(question)
   send(rec)
 end
 
---- User command: :AgentfileSearch [question]. Without arguments, asks for one.
+--- User command: :Agentfile search [question]. Without arguments, asks for one.
 ---@param args table # nvim user command args
 function M.command(args)
   local question = vim.trim(args.args or "")
@@ -265,7 +265,7 @@ function M.command(args)
     return M.start(question)
   end
   if current then
-    return notify("A :AgentfileSearch is already running. :AgentfileStop cancels it.", WARN)
+    return notify("A :Agentfile search is already running. :Agentfile stop cancels it.", WARN)
   end
   vim.ui.input({ prompt = "Agentfile search: " }, function(text)
     text = vim.trim(text or "")
